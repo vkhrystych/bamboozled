@@ -7,15 +7,15 @@ import { paint, tube, loft, clamp, lerp, rbox, join, at, ball } from './geo.js';
 export class FoodView {
   constructor(p, scene) {
     this.p = p; const d = p.def; this.g = new THREE.Group(); scene.add(this.g); this.g.position.copy(p.pos); this.g.quaternion.copy(p.quat);
-    const lowest = p.kind === 'scoop' ? -1 : -d.bot, R = { jelly: 0.8, burger: 0.75, mallow: 0.65, corgi: 0.6, fries: 0.42, cake: 0.9 }[p.kind] || 0.62;
+    const lowest = p.kind === 'scoop' ? -1 : -d.bot, R = { jelly: 0.8, burger: 0.75, mallow: 0.65, corgi: 0.6, fries: 0.5, melon: 0.7, sandwich: 0.8, slice: 0.8, cake: 0.9 }[p.kind] || 0.62;
     this.u = softUniforms(lowest, d.top, R); this.tags = {};
     for (const [geo, o] of buildFood(p.kind, p.opt, d)) {
       const m = part(geo, o, this.u); this.g.add(m); if (o.tag) this.tags[o.tag] = m; m.frustumCulled = false; if (m.ink) m.ink.frustumCulled = false;
     }
-    if (this.tags.corgihead) this.tags.corgihead.position.set(0, 0.25, 1.75);
+    if (this.tags.corgihead) this.tags.corgihead.position.set(0, 0.25, 2.15);
     this.dent = 0; this.dv = 0; this.sq = 0; this.sv = 0; this.shx = 0; this.shz = 0; this.vx = 0; this.vz = 0; this.rip = 0; this.ript = 0; this.held = false; this.scale = 1; this.head = 0; this.sleep = 0; this.off = 0;
     // stiffness: jelly is slow and never settles, crackers are stiff
-    const w = { jelly: 13, mallow: 15, burger: 15, corgi: 16, pancake: 16, donut: 19, croissant: 19, loaf: 19, cake: 14 }[p.kind] || 23; this.w = w; this.z = { jelly: 0.085, corgi: 0.1, burger: 0.12, donut: 0.13, mallow: 0.13, cake: 0.12 }[p.kind] || 0.16;
+    const w = { jelly: 13, mallow: 15, sandwich: 16, sushi: 17, slice: 15, burger: 15, corgi: 16, pancake: 16, donut: 19, croissant: 19, loaf: 19, cake: 14 }[p.kind] || 23; this.w = w; this.z = { jelly: 0.085, corgi: 0.1, burger: 0.12, donut: 0.13, mallow: 0.13, cake: 0.12 }[p.kind] || 0.16;
   }
   lod(d) { const far = d > 34; if (far !== this.far) { this.far = far; for (const m of this.g.children) if (m.geometry?.attributes.aPiv && m.ink) m.ink.visible = !far; for (const m of this.g.children) m.castShadow = !far && !m.material.transparent; } }
   land(e) { this.held = true; this.u.uDent.value.set(e.local.x, e.local.y, e.local.z, this.dent); this.hit(e.impact); this.head = 1; }
@@ -37,7 +37,7 @@ export class FoodView {
       this.sq = clamp(this.sq + this.sv * h, -0.35, 0.5); const ws = w * 0.72, k = z * 0.7; this.vx += (-ws * ws * this.shx - k * this.vx) * h; this.vz += (-ws * ws * this.shz - k * this.vz) * h; this.shx = clamp(this.shx + this.vx * h, -0.7, 0.7); this.shz = clamp(this.shz + this.vz * h, -0.7, 0.7);
     }
     this.ript += dt; this.rip *= Math.exp(-dt * (p.kind === 'jelly' ? 1.6 : 2.6)); u.uDent.value.w = this.dent; u.uSq.value.set(this.sq, this.shx, this.shz, 0); u.uRip.value.set(this.rip, this.ript * (p.kind === 'jelly' ? 15 : 22), 5, 0); u.uHop.value.y += dt;
-    if (this.tags.corgihead) { this.head = Math.max(0, this.head - dt * 0.4); const h = this.tags.corgihead, k = Math.min(1, this.head * 3); h.position.set(0, 0.25 + k * 0.45 + Math.sin(this.head * 40) * 0.05 * k, 1.75 - k * 0.1); h.rotation.set(-0.25 * k, k * 2.5, Math.sin(this.head * 30) * 0.12 * k); }
+    if (this.tags.corgihead) { this.head = Math.max(0, this.head - dt * 0.4); const h = this.tags.corgihead, k = Math.min(1, this.head * 3); h.position.set(0, 0.25 + k * 0.45 + Math.sin(this.head * 40) * 0.05 * k, 2.15 - k * 0.1); h.rotation.set(-0.25 * k, k * 2.5, Math.sin(this.head * 30) * 0.12 * k); }
     if (p.crack > 0 && p.dead <= 0) { this.g.position.x += (Math.random() - 0.5) * 0.06; this.g.position.z += (Math.random() - 0.5) * 0.06; }
   }
   // how far the surface right under the tip has moved down (so the stick never floats or clips)

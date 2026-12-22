@@ -4,80 +4,76 @@ import { KINDS } from './kinds.js';
 export function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
 export const ZONES = [
-  { name: 'GLAZED GOODS', sub: 'Section 1 · Structural donuts' },
+  { name: 'THE BUFFET', sub: 'Section 1 · Help yourself' },
   { name: 'BREAKFAST', sub: 'Section 2 · Unattended appliances' },
-  { name: 'BAKERY', sub: 'Section 3 · Suspicious loaves' },
+  { name: 'LUNCH RUSH', sub: 'Section 3 · Suspicious loaves' },
   { name: 'FAST FOOD', sub: 'Section 4 · Load-bearing burgers' },
   { name: 'DESSERTS', sub: 'Section 5 · Uncontrolled wobbling' },
 ];
 
-// kind, distance to previous (m, centre to centre), rise (m, top to top), options
+// kind, distance to previous (m, centre to centre), rise (m, top to top), options.
+// Never two of the same in a row. Starts wide and flat, gets smaller, rounder and moving towards the top.
 const PATH = [
-  // --- 1. donuts
-  ['donut', 0, 0, { skin: 0, s: 1.15 }],
-  ['donut', 4.6, 1.6, { skin: 1, s: 1.1 }],
-  ['donut', 4.8, 1.8, { skin: 2 }],
-  ['donut', 5.0, 1.9, { skin: 3, dr: 1.2 }],
-  ['donut', 5.0, 2.0, { skin: 0, dr: -1 }],
-  ['donut', 5.2, 2.0, { skin: 4, s: 0.92 }],
-  ['donut', 5.4, 2.1, { skin: 1, tilt: 0.16 }],
-  ['donut', 5.4, 2.2, { skin: 2, s: 0.86, dr: 1.3 }],
-  ['donut', 5.6, 2.0, { skin: 5, s: 0.95, move: { ax: 'r', amp: 1.1, per: 4 } }],
-  ['donut', 5.4, 2.3, { skin: 3, s: 0.84 }],
+  // --- 1. a bit of everything, big and square
+  ['waffle', 0, 0, { s: 1.25 }],
+  ['sandwich', 5.0, 1.2, {}],
+  ['sushi', 4.8, 1.3, { skin: 0 }],
+  ['melon', 4.8, 1.4, {}],
+  ['donut', 5.0, 1.4, { skin: 0, s: 1.1 }],
+  ['choco', 5.0, 1.5, {}],
+  ['burger', 5.0, 1.5, {}],
+  ['toast', 5.0, 1.6, {}],
+  ['cheese', 5.8, 1.6, {}],
   // --- 2. breakfast
-  ['pancake', 5.4, 2.0, { zone: 1 }],
-  ['waffle', 5.2, 1.9, {}],
-  ['egg', 5.6, 1.9, {}],
-  ['toaster', 5.4, 1.6, {}],
-  ['pancake', 5.2, 5.2, { s: 0.92 }],
-  ['bacon', 5.4, 1.8, { spin: 0.25 }],
-  ['butter', 5.2, 1.8, {}],
-  ['waffle', 5.4, 2.0, { s: 0.8, tilt: 0.12 }],
-  ['egg', 5.8, 1.9, { dr: 1.2 }],
-  ['toaster', 5.2, 1.7, {}],
-  // --- 3. bakery
-  ['loaf', 5.4, 5.4, { zone: 2, skin: 0 }],
-  ['loaf', 5.0, 1.8, { skin: 1 }],
-  ['croissant', 5.2, 1.9, {}],
-  ['baguette', 5.6, 1.9, { turn: 1.57 }],
-  ['corgi', 5.2, 1.1, {}],
-  ['loaf', 5.2, 5.3, { skin: 2 }],
-  ['cookie', 5.4, 1.8, {}],
-  ['baguette', 5.8, 1.9, { spin: 0.5 }],
-  ['loaf', 5.4, 2.0, { skin: 0, dr: 1 }],
-  ['corgi', 5.2, 1.1, { skin: 1 }],
+  ['pancake', 5.6, 1.7, { zone: 1, s: 1.2 }],
+  ['toaster', 5.0, 1.5, {}],
+  ['egg', 5.0, 5.0, {}],
+  ['waffle', 5.0, 1.6, {}],
+  ['bacon', 5.2, 1.7, {}],
+  ['butter', 5.2, 1.7, {}],
+  ['croissant', 4.6, 1.5, {}],
+  ['toaster', 5.0, 1.5, {}],
+  // --- 3. lunch
+  ['loaf', 5.2, 5.0, { zone: 2, skin: 0 }],
+  ['sushi', 5.2, 1.7, { skin: 1, dr: 0.8 }],
+  ['corgi', 5.2, 1.2, {}],
+  ['sandwich', 5.2, 4.9, { skin: 1 }],
+  ['melon', 5.4, 1.7, {}],
+  ['baguette', 5.4, 1.7, { turn: 1.57 }],
+  ['pizza', 5.2, 1.7, { turn: 3.14 }],
+  ['donut', 5.4, 1.8, { skin: 1 }],
+  ['corgi', 5.4, 1.2, { skin: 1 }],
   // --- 4. fast food
-  ['fries', 5.4, 5.2, { zone: 3 }],
-  ['burger', 5.2, 1.7, {}],
-  ['nugget', 5.4, 1.9, {}],
-  ['onion', 5.4, 1.8, {}],
-  ['cheese', 7.2, 1.7, {}],
-  ['pizza', 7.4, 1.8, { turn: 3.14 }],
-  ['hotdog', 5.6, 1.8, { turn: 1.57 }],
-  ['nugget', 5.4, 2.0, { move: { ax: 't', amp: 1.0, per: 3.6 } }],
-  ['burger', 5.8, 1.9, { s: 1 }],
-  ['onion', 5.6, 2.0, { tilt: 0.12 }],
-  ['soda', 5.3, 1.1, {}],
+  ['fries', 5.2, 4.9, { zone: 3 }],
+  ['burger', 5.4, 1.7, {}],
+  ['onion', 5.3, 1.9, {}],
+  ['cheese', 6.0, 1.7, {}],
+  ['nugget', 5.2, 1.7, {}],
+  ['hotdog', 5.4, 1.8, { turn: 1.57 }],
+  ['pizza', 5.2, 1.7, { turn: 3.14 }],
+  ['nugget', 5.6, 1.8, { move: { ax: 't', amp: 0.8, per: 4.4 } }],
+  ['soda', 5.2, 1.2, {}],
   // --- 5. desserts
-  ['jelly', 5.4, 7.6, { zone: 4, skin: 0, s: 1.1 }],
-  ['macaron', 5.6, 3.4, { skin: 0 }],
-  ['macaron', 5.4, 2.0, { skin: 1, move: { ax: 'y', amp: 0.7, per: 3.4 } }],
-  ['mallow', 5.4, 1.8, {}],
+  ['jelly', 5.2, 7.2, { zone: 4, skin: 0, s: 1.2 }],
+  ['macaron', 5.4, 2.6, { skin: 0 }],
+  ['slice', 5.2, 1.8, { turn: 3.14 }],
   ['scoop', 5.4, 1.8, {}],
-  ['cupcake', 5.6, 1.9, {}],
-  ['jelly', 5.4, 1.6, { skin: 1 }],
-  ['cookie', 5.6, 3.4, {}],
-  ['macaron', 5.6, 2.0, { skin: 2, move: { ax: 't', amp: 1.3, per: 4 } }],
-  ['scoop', 5.6, 1.8, { skin: 1 }],
-  ['jelly', 5.4, 1.5, { skin: 2, s: 0.95 }],
-  ['cake', 7.6, 3.6, { final: true }],
+  ['choco', 5.4, 1.8, { skin: 1 }],
+  ['mallow', 5.2, 1.8, { move: { ax: 'y', amp: 0.5, per: 3.8 } }],
+  ['cookie', 5.4, 1.8, {}],
+  ['cupcake', 5.4, 1.8, {}],
+  ['jelly', 5.4, 1.6, { skin: 1, s: 1.1 }],
+  ['macaron', 5.6, 2.8, { skin: 2, move: { ax: 't', amp: 0.9, per: 4.4 } }],
+  ['donut', 5.4, 1.8, { skin: 3 }],
+  ['jelly', 5.4, 1.5, { skin: 2, s: 1.1 }],
+  ['cake', 7.4, 3.0, { final: true }],
 ];
 
 export function buildLevel() {
-  const plats = [], R0 = 10; let ang = 0, top = 1.35, zone = 0, prev = null;
+  const plats = [], R0 = 10.5; let ang = 0, top = 1.1, zone = 0, prev = null;
   PATH.forEach(([kind, dist, dy, o], i) => {
     const def = KINDS[kind](o); if (o.zone != null) zone = o.zone;
-    let r = R0 + (o.dr || 0) - (i > 44 ? (i - 44) * 0.22 : 0);
+    let r = R0 + (o.dr || 0) - (i > 39 ? (i - 39) * 0.22 : 0);
     if (prev) { // law of cosines: angle that gives the wanted centre distance between two radii
       if (o.final) r = 0; else { const c = (r * r + prev.r * prev.r - dist * dist) / (2 * r * prev.r); ang += Math.acos(Math.min(1, c)); }
     }
@@ -103,7 +99,7 @@ export function buildLevel() {
     y += h; last = t;
   }
   const s = plats[0];
-  const start = new THREE.Vector3(Math.cos(s.ang - 0.52) * s.r, 0, Math.sin(s.ang - 0.52) * s.r);
+  const start = new THREE.Vector3(Math.cos(s.ang - 0.46) * s.r, 0, Math.sin(s.ang - 0.46) * s.r);
   return { plats, tower, height, start, tableR: 46 };
 }
 
