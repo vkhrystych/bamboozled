@@ -9,6 +9,10 @@ const ramp = (() => { const n = 256, d = new Uint8Array(n); const ss = (a, b, x)
 export const INK = new THREE.Color(0x14101c);
 export const shared = { uTime: { value: 0 }, uRim: { value: new THREE.Color(0xfff0d8) }, uInk: { value: INK } };
 
+// grove only: stalks and leaves thin out along the line from the camera to the hero
+export const uFocus = { value: new THREE.Vector3() };
+const THIN = { stalk: 'vec3 ax=(instanceMatrix*vec4(0.,position.y,0.,1.)).xyz; transformed.xz*=opened(ax,.7,2.);', leaf: 'transformed*=opened(instanceMatrix[3].xyz,2.6,4.8);' }, OPENED = `uniform vec3 uFocus; float opened(vec3 w,float a,float b){ vec3 d=uFocus-cameraPosition; float t=clamp(dot(w-cameraPosition,d)/dot(d,d),0.,.95); return smoothstep(a,b,length(w-cameraPosition-d*t)); }\n`;
+
 export function softUniforms(bot = -1, top = 1, r = 0.75) {
   return { uDent: { value: new THREE.Vector4(0, 0, 0, 0) }, uDentR: { value: r }, uSq: { value: new THREE.Vector4() }, uRip: { value: new THREE.Vector4(0, 0, 5, 0) }, uHop: { value: new THREE.Vector2(0, 9) }, uYr: { value: new THREE.Vector2(bot, top) } };
 }
@@ -51,6 +55,7 @@ export function toon(o = {}, soft = null, piv = false) {
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, own, { uRim: shared.uRim }, soft || {});
     if (soft) s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + DFM).replace('#include <beginnormal_vertex>', NORMAL).replace('#include <begin_vertex>', BEGIN(true));
+    if (o.thin) { s.uniforms.uFocus = uFocus; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + OPENED).replace('#include <begin_vertex>', '#include <begin_vertex>\n' + THIN[o.thin]); }
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec4 uGloss; uniform vec3 uRim;')
       .replace('#include <opaque_fragment>', /* glsl */`
       { vec3 N=normalize(normal), E=normalize(vViewPosition); float nv=clamp(dot(N,E),0.,1.);
@@ -64,16 +69,16 @@ export function toon(o = {}, soft = null, piv = false) {
         outgoingLight+=uGloss.z*smoothstep(.62,.72,1.-nv)*(.35+.65*clamp(N.y*.5+.5,0.,1.))*mix(diffuseColor.rgb,uRim,.45); }
       #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'hh' + (soft ? 's' : '') + (piv ? 'p' : '');
+  m.customProgramCacheKey = () => 'hh' + (soft ? 's' : '') + (piv ? 'p' : '') + (o.thin || '');
   return m;
 }
 
-export function inkMat(soft = null, piv = false, width = 1, color = null) {
+export function inkMat(soft = null, piv = false, width = 1, color = null, thin = null) {
   return new THREE.ShaderMaterial({
     side: THREE.BackSide, defines: piv ? { PIV: 1 } : {},
-    uniforms: { ...(soft || {}), uInk: color ? { value: new THREE.Color(color) } : shared.uInk, uW: { value: width }, fogColor: fogU.color, fogDensity: fogU.density },
-    vertexShader: (soft ? DFM : '') + /* glsl */`uniform float uW; varying float vD;
-    void main(){ ${BEGIN(!!soft)} vec4 mv=vec4(transformed,1.); vec3 n=normal;
+    uniforms: { ...(soft || {}), uInk: color ? { value: new THREE.Color(color) } : shared.uInk, uW: { value: width }, uFocus, fogColor: fogU.color, fogDensity: fogU.density },
+    vertexShader: (soft ? DFM : '') + (thin ? OPENED : '') + /* glsl */`uniform float uW; varying float vD;
+    void main(){ ${BEGIN(!!soft)} ${thin ? THIN[thin] : ''} vec4 mv=vec4(transformed,1.); vec3 n=normal;
       #ifdef USE_INSTANCING
       mv=instanceMatrix*mv; n=mat3(instanceMatrix)*n;
       #endif

@@ -23,3 +23,4 @@ h1{font-weight:400;font-size:min(23vh,15vw);line-height:.84;letter-spacing:.01em
 #win{position:absolute;left:6vw;top:10vh;color:#fff;visibility:hidden;-webkit-text-stroke:9px var(--ink);paint-order:stroke fill}#win .res b{color:var(--gold);font-variant-numeric:tabular-nums}#win button{margin-top:3vh;-webkit-text-stroke:0}.win #win{visibility:visible;animation:hk .5s both}
 #toast{position:absolute;left:50%;bottom:26px;transform:translateX(-50%);font-size:24px;color:#fff;-webkit-text-stroke:7px var(--ink);paint-order:stroke fill;opacity:0;transition:opacity .2s}#toast.on{opacity:1}
 @media (max-height:640px){#board{zoom:.75}}@media (prefers-reduced-motion:reduce){*{animation-duration:.01s!important}}
+#sens{width:200px;accent-color:var(--red);cursor:pointer}
