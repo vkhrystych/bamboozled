@@ -1,136 +1,107 @@
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import '@fontsource/lilita-one/400.css'; import '@fontsource/special-elite/400.css'; import './style.css';
-import { buildLevel } from './core/level.js'; import { Sim } from './core/sim.js'; import { Bot } from './core/bot.js';
-import { World } from './gfx/world.js'; import { FoodView, utensils } from './gfx/platforms.js'; import { Inspector } from './gfx/inspector.js'; import { FX, colorsOf } from './gfx/fx.js'; import { shared } from './gfx/toon.js';
-import { UI } from './ui.js'; import { Sound } from './audio.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'; import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'; import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'; import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import '@fontsource/potta-one/400.css'; import '@fontsource/yuji-boku/400.css'; import './style.css';
+import { buildLevel } from './core/level.js'; import { Sim } from './core/sim.js'; import { Bot, HANDS } from './core/bot.js';
+import { World } from './gfx/world.js'; import { PoleView, GateView, LanternView, ZONE_BAM } from './gfx/poles.js'; import { Samurai } from './gfx/samurai.js'; import { FX } from './gfx/fx.js'; import { shared } from './gfx/toon.js'; import { UI } from './ui.js'; import { Sound } from './audio.js'; import { board } from './board.js';
 
 const q = new URLSearchParams(location.search), clamp = THREE.MathUtils.clamp, damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt)), ang = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-await Promise.all([document.fonts.load('40px "Lilita One"'), document.fonts.load('20px "Special Elite"')]);
-
-const canvas = document.getElementById('c'), renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.toneMapping = THREE.NoToneMapping;
-const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(56, 1, 0.1, 900);
-const target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 }), composer = new EffectComposer(renderer, target);
-composer.addPass(new RenderPass(scene, camera)); composer.addPass(new OutputPass());
-const post = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uT: { value: 0 }, uSpeed: { value: 0 }, uIris: { value: 2 }, uAsp: { value: 1 }, uC: { value: new THREE.Vector2(0.5, 0.5) } },
-  vertexShader: 'varying vec2 u; void main(){ u=uv; gl_Position=vec4(position.xy,0.,1.); }',
-  fragmentShader: /* glsl */`varying vec2 u; uniform sampler2D tDiffuse; uniform float uT,uSpeed,uIris,uAsp; uniform vec2 uC;
-  float h(float n){ return fract(sin(n*91.7)*4375.5); }
-  void main(){ vec3 c=texture2D(tDiffuse,u).rgb; float l=dot(c,vec3(.3,.59,.11)); c=mix(vec3(l),c,1.12); vec2 p=(u-.5)*vec2(uAsp,1.);
-    c*=1.-.2*smoothstep(.5,1.2,length(p));
+await Promise.all([document.fonts.load('40px "Potta One"', 'BAMBOO108'), document.fonts.load('40px "Yuji Boku"', '死斬竹馬林風枯赤日終雪One')]);
+const canvas = document.getElementById('c'), renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }); renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.toneMapping = THREE.NoToneMapping;
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(56, 1, 0.1, 900), level = buildLevel(), sim = new Sim(level), world = new World(scene, level), fx = new FX(scene), hero = new Samurai(scene), ui = new UI(level), sound = new Sound();
+const views = level.plats.map((p) => new PoleView(p, scene, level)), gates = level.gates.map((g) => new GateView(g, scene, level)), lans = level.lans.map((l) => new LanternView(l, scene, level));
+const target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 }), composer = new EffectComposer(renderer, target), rp = new RenderPass(world.bg, camera), rs = new RenderPass(scene, camera); rs.clear = false; composer.addPass(rp); composer.addPass(rs); composer.addPass(new OutputPass());
+const post = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uT: { value: 0 }, uSpeed: { value: 0 }, uFlash: { value: 0 }, uWipe: { value: 0 }, uDeath: { value: 0 }, uAsp: { value: 1 } }, vertexShader: 'varying vec2 u; void main(){ u=uv; gl_Position=vec4(position.xy,0.,1.); }',
+  fragmentShader: /* glsl */`varying vec2 u; uniform sampler2D tDiffuse; uniform float uT,uSpeed,uFlash,uWipe,uDeath,uAsp;
+  float h(float n){ return fract(sin(n*91.7)*4375.5); } float h2(vec2 p){ return fract(sin(dot(p,vec2(12.98,78.23)))*43758.5); } float n2(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+1.),f.x),f.y); }
+  void main(){ vec3 c=texture2D(tDiffuse,u).rgb; vec2 p=(u-.5)*vec2(uAsp,1.); float l=dot(c,vec3(.3,.59,.11)); c=mix(vec3(l),c,1.10);
+    float paper=n2(p*vec2(520.,90.))*.5+n2(p*vec2(110.,640.))*.5; c*=1.-(.035+.05*uDeath)*(paper-.35); c*=1.-.22*smoothstep(.55,1.25,length(p));
     if(uSpeed>.01){ float a=atan(p.y,p.x)*30., id=floor(a), r=h(id+floor(uT*18.)*7.); float w=smoothstep(.5,.0,abs(fract(a)-.5)/max(.05,(length(p)-.32)*1.3)); c=mix(c,vec3(1.),w*step(.62,r)*smoothstep(.34,.8,length(p))*uSpeed*.75); }
-    float d=length((u-uC)*vec2(uAsp,1.)); float k=smoothstep(uIris+.004,uIris-.004,d); c=mix(vec3(.169,.07,.125),c,k); if(uIris<1.9) c=mix(c,vec3(1.,.82,.25),smoothstep(.012,.008,abs(d-uIris-.012)));
-    gl_FragColor=vec4(c,1.); }` });
-composer.addPass(post);
+    c=mix(c,vec3(1.,.98,.92),uFlash);
+    if(uWipe>.001){ float e=u.x*.86+u.y*.14+.09*(n2(vec2(u.y*26.,3.))-.5)+.05*(n2(vec2(u.y*120.,u.x*3.))-.5); c=mix(c,vec3(.09,.07,.11),smoothstep(1.12*(1.-uWipe)-.004,1.12*(1.-uWipe)+.004,e)); }
+    gl_FragColor=vec4(c,1.); }` }); composer.addPass(post);
+const INK = new THREE.MeshBasicMaterial({ color: 0x0d0a10, side: THREE.DoubleSide, fog: true });
 function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); post.uniforms.uAsp.value = w / h; } addEventListener('resize', resize); resize();
 
-const level = buildLevel(), sim = new Sim(level), world = new World(scene, level), fx = new FX(scene), hero = new Inspector(scene), ui = new UI(level), sound = new Sound();
-let views = [], gal = null;
-if (q.has('gallery')) { const { gallery } = await import('./gallery.js'); gal = gallery(scene, q.get('gallery')); hero.root.visible = hero.tie.mesh.visible = false; ui.el.style.display = 'none'; for (const o of [...scene.children]) if (o !== world.sun && o !== world.hemi && o !== world.sun.target && o !== world.sky && !gal.views.some((v) => v.g === o)) o.visible = false; }
-else { views = level.plats.map((p) => new FoodView(p, scene)); utensils(level, scene); }
-
 // ---------------------------------------------------------------- input
-const keys = {}, inp = { x: 0, z: 0, charge: false }; let mode = 'title', yaw = 0, pitch = 0.42, sens = +(localStorage.hhSens || 1), idle = 9, mouse = false; const bot = q.has('bot') ? new Bot(sim, +(q.get('bot') || 1)) : null;
-function face() { const a = level.plats[0].pos, s = level.start; yaw = Math.atan2(-(a.x - s.x), -(a.z - s.z)); } face(); hero.yaw = yaw + Math.PI;
-addEventListener('keydown', (e) => { if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault(); if (e.repeat) return; keys[e.code] = true; if (e.code === 'KeyM') ui.mute(sound.toggle()); if (mode === 'title' && (e.code === 'Space' || e.code === 'Enter')) start(); else if (mode === 'pause' && (e.code === 'Space' || e.code === 'Enter')) resume(); else if (mode === 'play' && e.code === 'KeyR') restart(); else if (mode === 'report' && (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyR')) again(); else if ((e.code === 'Escape' || e.code === 'KeyP') && mode === 'play') pause(); });
-addEventListener('keyup', (e) => { keys[e.code] = false; }); addEventListener('blur', () => { for (const k in keys) keys[k] = false; btn = false; if (mode === 'play' && !bot) pause(); });
-let btn = false; canvas.addEventListener('mousedown', () => { if (mode === 'play') { if (!document.pointerLockElement) lock(); else btn = true; } }); addEventListener('mouseup', () => { btn = false; });
-addEventListener('mousemove', (e) => { if (document.pointerLockElement !== canvas || mode !== 'play') return; if (Math.abs(e.movementX) > 400) return; yaw -= e.movementX * 0.0023 * sens; pitch = clamp(pitch + e.movementY * 0.0019 * sens, -0.35, 1.3); idle = 0; mouse = true; });
-addEventListener('wheel', (e) => { zoom = clamp(zoom + Math.sign(e.deltaY) * 0.6, 5, 12); }, { passive: true }); let zoom = 7.6;
-const lock = () => { if (!bot && !q.has('nolock')) { const r = canvas.requestPointerLock?.(); r?.catch?.(() => {}); } }; document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && mode === 'play' && mouse) pause(); });
-function start() { mode = 'play'; ui.play(); sound.start(); lock(); titleT = 0; sim.reset(); sim.falls = 0; sim.total = 0; sim.hops = 0; ui.zone(0); }
-function pause() { if (mode !== 'play') return; mode = 'pause'; ui.pause(true); sound.duck(true); document.exitPointerLock?.(); }
-function resume() { mode = 'play'; ui.pause(false); sound.duck(false); lock(); mouse = false; }
-function restart() { if (sim.state !== 'win' && iris.dir === 0) { iris.dir = -1; iris.cb = () => { sim.reset(); snap(); ui.card(null); }; } }
-function again() { iris.dir = -1; iris.cb = () => { mode = 'play'; ui.play(); sim.reset(); sim.falls = 0; sim.total = 0; sim.hops = 0; sim.running = false; zoneNow = 0; snap(); lock(); ui.zone(0); }; }
-ui.on({ start, resume, again, sens: (v) => { sens = v; localStorage.hhSens = v; }, sensNow: sens, mute: () => sound.toggle() });
+const keys = {}, inp = { x: 0, z: 0, hi: false, dash: false, fx: 0, fz: -1 }, bk = q.get('bot'), bot = bk ? new Bot(sim, Math.random, HANDS[bk] || null) : null; let mode = 'title', yaw = 0, dashB = 0, hiB = 0, mHeld = false;
+sim.from = clamp(+(q.get('from') || 0), 0, level.count - 2); const practice = sim.from > 0 || !!bot; sim.reset(); sim.events.length = 0;
+const wantDash = () => { dashB = 0.13; };
+addEventListener('keydown', (e) => { if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault(); if (e.repeat || e.metaKey || e.ctrlKey) return; keys[e.code] = true; const go = e.code === 'Space' || e.code === 'Enter';
+  if (e.code === 'KeyM') ui.mute(sound.toggle()); else if (mode === 'title') { if (go) start(); } else if (mode === 'pause') { if (go || e.code === 'Escape' || e.code === 'KeyP') resume(); } else if (mode === 'win') { if (go || e.code === 'KeyR') { if (winT > 2.5) again(); } } else if (e.code === 'Escape' || e.code === 'KeyP') pause(); else if (sim.state === 'dead') retry(); else if (e.code === 'KeyR') restart(); else if (e.code.startsWith('Shift') || e.code === 'KeyJ' || e.code === 'KeyK') wantDash(); else if (e.code === 'Space') hiB = 0.1; });
+addEventListener('keyup', (e) => { keys[e.code] = false; }); addEventListener('blur', () => { for (const k in keys) keys[k] = false; if (mode === 'play' && !bot && !q.has('manual') && sim.state !== 'dead') pause(); }); addEventListener('contextmenu', (e) => e.preventDefault());
+canvas.addEventListener('mousedown', () => { if (mode !== 'play') return; if (sim.state === 'dead') retry(); else wantDash(); });
+const lead = () => { const F = level.plats, i = sim.foot, a = F[i], n = F[Math.min(F.length - 1, i + 1)], m = F[Math.min(F.length - 1, i + 2)]; return Math.atan2(n.bx * 0.7 + m.bx * 0.3 - a.bx, -(n.bz * 0.7 + m.bz * 0.3 - a.bz)); }; // heading: 0 looks down -z
+let runs = 0, sp = [], freeze = 0, slow = 1, winT = 0, deadT = 0, titleT = 0, shake = 0, fovK = 0, zoneNow = 0, lastGate = false, padWas = false, recN = 0;
+function begin() { mode = 'play'; ui.cls('play'); ui.death(null); sim.reset(); snap(); sp = []; lastGate = false; zoneNow = level.plats[sim.from].zone; recN = board.mine()?.n || 0; sound.level(0.42, 0.15); }
+function start() { document.activeElement?.blur?.(); sound.start(); sim.deaths = 0; begin(); if (!sim.from) ui.zone(0); post.uniforms.uWipe.value = 1; }
+function retry() { if (deadT < 0.32) return; undie(); begin(); post.uniforms.uWipe.value = 1; }
+function restart() { if (sim.ran && sim.max > sim.from) save(); undie(); begin(); post.uniforms.uWipe.value = 1; }
+function again() { begin(); sim.deaths = 0; post.uniforms.uWipe.value = 1; }
+function pause() { if (mode !== 'play') return; mode = 'pause'; ui.rows(); ui.cls('pause'); ui.pause(true); sound.level(0.08); } function resume() { mode = 'play'; ui.cls('play'); ui.pause(false); sound.level(0.42); }
+function save() { if (practice) return { rec: false }; const r = board.submit({ n: sim.max, t: sim.split, sp }); ui.rows(); return r; }
+function undie() { if (scene.overrideMaterial) { scene.overrideMaterial = null; world.death(false); fx.mark.visible = true; } deadT = 0; }
+ui.on({ start, resume, again, mute: () => sound.toggle() }); ui.cls('title');
 function readInput() {
-  if (bot && mode === 'play') { const o = bot.update(); inp.x = o.x; inp.z = o.z; inp.charge = o.charge; return; }
-  if (mode !== 'play') { inp.x = inp.z = 0; inp.charge = false; return; }
-  let x = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0), y = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0), ch = !!keys.Space || btn;
-  const g = navigator.getGamepads?.()[0]; if (g) { const dz = (v) => (Math.abs(v) < 0.15 ? 0 : v); x += dz(g.axes[0]); y -= dz(g.axes[1]); const cx = dz(g.axes[2] || 0), cy = dz(g.axes[3] || 0); if (cx || cy) { yaw -= cx * 0.022 * sens; pitch = clamp(pitch + cy * 0.014 * sens, -0.35, 1.3); idle = 0; mouse = true; } ch ||= g.buttons[0]?.pressed || g.buttons[7]?.pressed; }
-  if (keys.KeyQ) yaw += 0.02; if (keys.KeyE) yaw -= 0.02;
-  const L = Math.hypot(x, y); if (L > 1) { x /= L; y /= L; } const s = Math.sin(yaw), c = Math.cos(yaw); inp.x = x * c - y * s; inp.z = -x * s - y * c; inp.charge = ch;
+  inp.fx = Math.sin(yaw); inp.fz = -Math.cos(yaw); if (mode !== 'play') { inp.x = inp.z = 0; inp.hi = inp.dash = false; return; }
+  if (bot) return; let x = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0), y = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0), hi = !!keys.Space;
+  const g = navigator.getGamepads?.()[0]; if (g) { const dz = (v) => (Math.abs(v) < 0.18 ? 0 : v); x += dz(g.axes[0]); y -= dz(g.axes[1]); hi ||= g.buttons[0]?.pressed; const d = g.buttons[2]?.pressed || g.buttons[1]?.pressed || g.buttons[7]?.pressed || g.buttons[5]?.pressed; if (d && !padWas) wantDash(); padWas = d; if (sim.state === 'dead' && (g.buttons[0]?.pressed || d)) retry(); }
+  const L = Math.hypot(x, y); if (L > 1) { x /= L; y /= L; } inp.x = inp.fx * y - inp.fz * x; inp.z = inp.fz * y + inp.fx * x; inp.hi = hi || hiB > 0; inp.dash = dashB > 0;
 }
 
 // ---------------------------------------------------------------- events -> juice
-const iris = { r: 2, dir: 0, cb: null }; let shake = 0, fovK = 0, zoneNow = 0, winT = 0, titleT = 0, face0 = 0, fallT = 0; const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
-const noted = new Set();
+const v3 = new THREE.Vector3(), w3 = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), LEAF = [0x7cc653, 0x4d9a42, 0xd8efb0], PETAL = [0xffb3c4, 0xffffff, 0xff8fa8];
 function on(e) {
-  const p = e.plat, v = p && p.i >= 0 ? views[p.i] : null, k = p?.kind, live = mode !== 'title' || true;
-  switch (e.type) {
-    case 'land': {
-      v?.land(e); hero.kick(Math.min(e.impact, 22) * 0.6); tmp.copy(e.local).applyQuaternion(p.quat).add(p.pos); const c = colorsOf(k), pw = e.impact;
-      fx.burst(tmp, clamp(pw * 0.9, 3, 18) | 0, c, 1.4 + pw * 0.16, { n: e.n, flat: true, r: k === 'table' ? 0.05 : 0.075 }); if (pw > 9 && k !== 'table') fx.ring(tmp, e.n, 0.7 + pw * 0.05, c[c.length > 1 ? 1 : 0]);
-      if (k === 'burger') { const n = tmp2.copy(e.local).setY(0).normalize(); if (n.lengthSq() < 0.1) n.set(1, 0, 0); for (const s of [1, -1]) { const d = n.clone().multiplyScalar(s).applyQuaternion(p.quat); fx.jet(p.pos.clone().addScaledVector(d, 1.8), d.clone().setY(0.25), 13, [0xe8283a, 0xffc21f][s > 0 ? 0 : 1], 7, 0.35, 0.11); } sound.squirt(); }
-      if (e.yolk) { fx.burst(tmp, 26, [0xffb41f, 0xffd257], 5, { r: 0.12, n: e.n }); sound.squirt(); }
-      if (k === 'hotdog') fx.jet(tmp, tmp2.set(0, 1, 0), 9, 0xffd21f, 4, 0.8, 0.08); if (k === 'corgi') { sound.bark(); setTimeout(() => sound.bark(1.2), 190); } if (k === 'soda') sound.fizz(0.7);
-      sound.land(k, pw); shake = Math.max(shake, clamp((pw - 13) * 0.02, 0, 0.3));
-      if (mode === 'play' && p.i >= 0) { if (e.first && !noted.has(k)) { noted.add(k); ui.note(k); sound.scribble(); } if (p.zone !== zoneNow) { if (p.zone > zoneNow) { ui.zone(p.zone); sound.zone(); } zoneNow = p.zone; } }
-      break; }
-    case 'launch': {
-      v?.release(e.power); if (v) v.rel = 1; hero.kick(-e.power * 0.32); tmp.copy(e.local).applyQuaternion(p.quat).add(p.pos); fx.burst(tmp, 4 + e.power * 0.5 | 0, colorsOf(k), 1 + e.power * 0.17, { n: sim.n }); sound.launch(k, e.power, e.auto);
-      if (e.auto) { fovK = 1; shake = Math.max(shake, 0.14); } if (k === 'toaster') { fx.burst(tmp, 22, [0xf3c070, 0x9c5a22, 0x5a2a18], 6, { r: 0.09 }); sound.ding(); } if (k === 'soda') { fx.jet(tmp, tmp2.set(0, 1, 0), 70, 0xffffff, 17, 0.14, 0.15); fx.jet(tmp, tmp2, 30, 0xc98a5a, 15, 0.2, 0.12); sound.fizz(1.4); geyser = { p: tmp.clone(), t: 0.7 }; } break; }
-    case 'bonk': if (e.power > 1.5) { v?.hit(e.power * 0.7, null); fx.burst(e.at, 6, colorsOf(k), 2, { n: e.n }); sound.bonk(k); hero.kick(4); shake = Math.max(shake, 0.06); } break;
-    case 'tumble': if (mode === 'play') { sound.fall(); fallT = 0; } ui.hideNote(); break;
-    case 'thud': v?.hit(e.power, e.local); fx.burst(e.at.clone().setY(e.at.y + 0.6), 14, colorsOf(k), 4 + e.power * 0.12, { n: e.n }); sound.land(k, e.power); sound.grunt(); shake = Math.max(shake, 0.16); break;
-    case 'splat': hero.flat = 1; shake = 0.7; tmp.copy(sim.p); fx.burst(tmp, 40, [0xffffff, 0xf0d9b0, 0xffb0b0], 7, { flat: true, r: 0.12 }); fx.ring(tmp, tmp2.set(0, 1, 0), 4); fx.ring(tmp, tmp2, 2.4); sound.splat(); if (mode === 'play') { ui.card({ n: sim.falls, from: e.from, kind: sim.foot.kind }); setTimeout(() => sound.stamp(), 520); } break;
-    case 'crumble': fx.burst(p.pos, 34, colorsOf('cookie'), 3, { r: 0.16, g: 18, life: 1.2 }); sound.crack(); break;
-    case 'win': { winT = 0; if (mode === 'play') { mode = 'win'; sound.win(); ui.winStart(); fx.burst(sim.p, 60, colorsOf('cake'), 8, { r: 0.13 }); document.exitPointerLock?.(); } break; }
-    case 'spawn': hero.flat = 0; hero.first = true; hero.mode = 'pogo'; break;
+  const p = e.q, live = mode === 'play'; switch (e.type) {
+    case 'land': { const i = p.i; views[i].hit(e.imp); hero.kick(Math.min(e.imp, 20) * 0.62); v3.set(p.x + e.dx, p.y + 0.05, p.z + e.dz); const z = p.zone, col = p.kind === 'panda' ? [0xfffaf0, 0x241c28] : p.kind === 'drum' ? [0xf6e6c4, 0xd3301f, 0xe9b23c] : p.kind === 'dry' ? [0xd8b070, 0xfff0cf] : z === 4 ? [0xffffff, 0xdcecff] : ZONE_BAM[z]; fx.burst(v3, e.center ? 10 : 6, col, 1.6 + e.imp * 0.16, { flat: true, r: 0.07 }); if (e.center && e.first) { fx.burst(v3, 10, PETAL, 5, { r: 0.075, g: 7, life: 1.3 }); fx.ring(v3, UP, p.r * 1.9, 0xffffff); } if (p.kind === 'drum') { fx.ring(v3, UP, 2.6, 0xffd23f); shake = 0.3; }
+      sound.land(p, e.first, e.center, e.imp); if (!live) break; if (e.first && i && i % 10 === 0) { sp.push(+sim.climb.toFixed(2)); const b = board.mine()?.sp?.[i / 10 - 1]; if (b && !practice) ui.split(sim.climb - b); } if (p.zone > zoneNow) { zoneNow = p.zone; ui.zone(p.zone); sound.zone(); } if (e.first && i === recN + 1 && recN > 3 && !practice) { fx.burst(v3, 40, [0xf2b83c, 0xffffff, 0xd3281c], 8, { r: 0.1 }); sound.pon(0, 0.8); } break; }
+    case 'jump': hero.kick(-e.v * 0.3); if (e.auto) { fovK = 1; shake = Math.max(shake, 0.2); } sound.jump(e.hi, e.auto); break;
+    case 'dash': { dashB = 0; sound.dash(); v3.set(sim.p.x + e.x * 1.2, sim.p.y + 1.15, sim.p.z + e.z * 1.2); fx.slash(v3, Math.atan2(e.x, e.z)); fovK = Math.max(fovK, 0.45); break; }
+    case 'lantern': { v3.set(e.l.x, e.l.y, e.l.z); fx.burst(v3, 34, [0xffd23f, 0xff6a3a, 0xfff3d0], 8, { r: 0.09 }); fx.ring(v3, w3.set(sim.v.x, 0.2, sim.v.z).normalize(), 2.2, 0xfff3d0); sound.lantern(); freeze = 0.055; shake = 0.25; break; }
+    case 'gate': { const g = gates[e.g.i]; g.y = e.y; for (let k = -4; k <= 4; k++) { v3.set(e.g.x + e.g.nz * k * 0.84, e.y, e.g.z - e.g.nx * k * 0.84); fx.burst(v3, 5, LEAF, 5, { r: 0.07 }); } sound.slice(6); freeze = 0.075; shake = 0.35; break; }
+    case 'bonk': if (e.gate) lastGate = true; v3.set(sim.p.x, sim.p.y + 0.4, sim.p.z); fx.burst(v3, 8, LEAF, 3); sound.bonk(e.power); hero.kick(5); shake = Math.max(shake, 0.16); break;
+    case 'crack': v3.set(p.x, p.y - 0.2, p.z); fx.burst(v3, 22, [0xd8b070, 0x9a6a38, 0xfff0cf], 4, { r: 0.1 }); sound.crack(); break;
+    case 'fall': if (live) { sound.fall(); slow = 0.5; ui.hint(-1, 0); } break;
+    case 'dead': die(e); break;
+    case 'win': { winT = 0; mode = 'win'; const old = board.mine(), r = save(); sound.bell(); world.bv = 1.5; fx.burst(v3.set(sim.p.x, sim.p.y + 1, sim.p.z), 60, [0xffffff, 0xdcecff, 0xf2b83c], 9, { r: 0.12 }); shake = 0.8; freeze = 0.1; setTimeout(() => { ui.win({ t: sim.climb, rec: r.rec, best: old?.t || sim.climb, deaths: sim.deaths }); ui.cls('win'); }, 1500); break; }
   }
 }
-let geyser = null;
+function die(e) { // one frame of white, then everything is ink on paper
+  deadT = 0; slow = 1; freeze = 0; const n = sim.max, a = level.plats[sim.foot], b = level.plats[Math.min(level.count - 1, sim.foot + 1)]; hero.pose = [0, 1, 2][runs++ % 3]; const live = mode === 'play'; if (!live) { sim.reset(); return; }
+  const r = save(); sound.dead(); post.uniforms.uFlash.value = 1; shake = 0.5; fx.mark.visible = false; for (const o of fx.rings) o.m.visible = false; for (const o of fx.arcs) o.m.visible = false; fx.clear?.(); v3.set(sim.p.x, sim.p.y + 0.6, sim.p.z); fx.burst(v3, 26, [0], 6, { r: 0.045, g: 12, life: 1.6 }); fx.jet(v3, UP, 16, 0, 8, 0.3, 0.035); scene.overrideMaterial = INK; world.death(true, w3.set(0, 0, -1), 0.3); ui.death({ n, t: sim.split, rec: r.rec, deaths: sim.deaths, gate: lastGate, kind: a.kind, next: b.kind, mv: !!(a.mv || b.mv), zone: a.zone }); ui.cls('play dead'); if (!practice) world.grave(sim.p.x + 0.55, sim.p.y + 0.12, sim.p.z - 0.35);
+}
 
 // ---------------------------------------------------------------- camera
-const focus = level.start.clone().setY(1.4), camP = new THREE.Vector3(), camL = new THREE.Vector3(), dir = new THREE.Vector3(); let camD = 7.6;
-function snap() { focus.copy(sim.p); focus.y = 1.4; face(); pitch = 0.42; world.h = 0; hero.yaw = yaw + Math.PI; hero.first = true; }
+const focus = new THREE.Vector3(), dir = new THREE.Vector3(), camL = new THREE.Vector3(); let camD = 8.4, deadYaw = 0;
+function snap() { yaw = lead(); focus.set(sim.p.x, sim.p.y + 0.6, sim.p.z); hero.yaw = Math.atan2(Math.sin(yaw), -Math.cos(yaw)); world.z = level.plats[sim.from].zone; camera.fov = 56; }
 function cam(dt, p) {
-  if (gal) { const a = +(q.get('a') || 0.5), e = +(q.get('e') || 0.75), d = +(q.get('d') || Math.max(gal.w, gal.d * 1.6) * 0.8); camera.position.set(Math.sin(a) * Math.cos(e) * d, Math.sin(e) * d, Math.cos(a) * Math.cos(e) * d); camera.lookAt(0, +(q.get('ly') || 0.8), 0); return; }
-  if (HH.freeze) { const f = HH.freeze; camera.position.set(f[0], f[1], f[2]); camera.lookAt(f[3], f[4], f[5]); camera.fov = 45; camera.updateProjectionMatrix(); return; }
-  if (mode === 'title') { titleT += dt; const s = level.start, A = Math.atan2(s.z, s.x), b = A - 0.3 + Math.sin(titleT * 0.15) * 0.07, r = 16.2; camera.position.set(Math.cos(b) * r, 1.15 + Math.sin(titleT * 0.2) * 0.15, Math.sin(b) * r); camera.lookAt(Math.cos(A + 0.05) * 9.6, 3.9, Math.sin(A + 0.05) * 9.6); if (Math.abs(camera.fov - 58) > 0.01) { camera.fov = 58; camera.updateProjectionMatrix(); } focus.copy(sim.p); focus.y = 1.4; return; }
-  const tum = sim.state === 'tumble', win = mode === 'win' || mode === 'report'; focus.x = damp(focus.x, p.x, 11, dt); focus.z = damp(focus.z, p.z, 11, dt);
-  const fy = tum ? p.y + 1.2 + clamp(sim.v.y * 0.05, -2, 0) : win ? p.y + 1.35 : Math.max(sim.footY, 0) * 0.35 + p.y * 0.65 + 1.45; focus.y = damp(focus.y, fy, tum ? 16 : win ? 5 : 8, dt); if (focus.y > p.y + 3) focus.y = p.y + 3; if (focus.y < p.y - 0.7) focus.y = p.y - 0.7;
-  if ((tum || sim.state === 'splat') && pitch < 0.62) pitch = damp(pitch, 0.62, 3, dt);
-  let d = zoom + (sim.c ? -0.7 * sim.c.charge : 0) + (tum ? 2.5 : 0), pt = pitch, yw = yaw;
-  if (win) { winT += dt; const f = hero.yaw, tgt = f + 0.55 + winT * 0.05; yaw = yw = yaw + ang(tgt - yaw) * (1 - Math.exp(-dt * 2.2)); pitch = pt = damp(pitch, 0.12, 2, dt); d = 3.7 + 2.5 * Math.exp(-winT * 1.2); }
-  idle += dt; if ((bot || !mouse || idle > 0.6) && !win && !tum && sim.state !== 'splat') { const n = level.plats[clamp(sim.foot.i + 1, 0, level.plats.length - 1)], w = Math.atan2(-(n.pos.x - p.x), -(n.pos.z - p.z)); const far = Math.hypot(n.pos.x - p.x, n.pos.z - p.z), k = sim.c ? 6 : far > 3 ? 2.4 : 0; /* never swing round while flying over the target */ yaw += ang(w - yaw) * (1 - Math.exp(-dt * k * (mouse ? 0.7 * clamp((idle - 0.6) * 2, 0, 1) : 1))); } // the camera turns to the next dish by itself unless you are moving the mouse
-  dir.set(Math.sin(yw) * Math.cos(pt), Math.sin(pt), Math.cos(yw) * Math.cos(pt)); let ok = d; for (let s = 1.2; s < d;) { const e = sim.sd(focus.x + dir.x * s, focus.y + dir.y * s, focus.z + dir.z * s, true); if (e < 0.35) { ok = Math.max(1.6, s - 0.3); break; } s += Math.max(0.2, Math.min(e * 0.7, 1.5)); } if (win) ok = d;
-  camD = ok < camD ? damp(camD, ok, 18, dt) : damp(camD, ok, 4, dt); shake = Math.max(0, shake - dt * 1.3); const sh = shake * shake * 1.6;
-  camera.position.copy(focus).addScaledVector(dir, camD); camera.position.y = Math.max(camera.position.y, 0.4); camera.position.x += (Math.random() - 0.5) * sh; camera.position.y += (Math.random() - 0.5) * sh; camL.copy(focus); if (win) { const k = Math.min(1, Math.max(0, winT - 2.4)) * 0.95; camL.y += 0.15; camL.x += Math.cos(yw) * k; camL.z -= Math.sin(yw) * k; } camera.lookAt(camL);
-  fovK = Math.max(0, fovK - dt * 0.9); const f = 56 + 13 * fovK * fovK + (tum ? 10 : 0) - (sim.c ? sim.c.charge * 4 : 0) - (win ? 12 : 0); camera.fov = damp(camera.fov, f, 8, dt); camera.updateProjectionMatrix();
+  if (HH.freeze) { const f = HH.freeze; camera.position.set(f[0], f[1], f[2]); camera.lookAt(f[3], f[4], f[5]); camera.fov = f[6] || 45; camera.updateProjectionMatrix(); return; }
+  shake = Math.max(0, shake - dt * 1.5); const sh = shake * shake * 1.3, jit = () => (Math.random() - 0.5) * sh;
+  if (mode === 'title') { titleT += dt; const f = level.plats[0], n = level.plats[1], a = Math.atan2(n.bx - f.bx, -(n.bz - f.bz)) - 0.16 + Math.sin(titleT * 0.18) * 0.06, r = 7.2; camera.position.set(f.bx - Math.sin(a) * r + Math.cos(a) * 0.4, f.by + 1.5 + Math.sin(titleT * 0.25) * 0.12, f.bz + Math.cos(a) * r + Math.sin(a) * 0.4); camL.set(f.bx + Math.sin(a) * 4, f.by + 1.75, f.bz - Math.cos(a) * 4); camera.lookAt(camL); camera.fov = 58; camera.updateProjectionMatrix(); focus.set(p.x, p.y, p.z); return; }
+  if (sim.state === 'dead') { // low, close, the sun exactly behind him
+    if (deadT < 0.02) { const m = level.plats[Math.min(level.count - 1, sim.foot + 1)], a = level.plats[sim.foot]; deadYaw = Math.atan2(m.bx - a.bx, -(m.bz - a.bz)) + 0.5; hero.yaw = Math.atan2(-Math.sin(deadYaw), Math.cos(deadYaw)) + (hero.pose === 0 ? 0.25 : hero.pose === 1 ? 1.45 : 0.1); } const r = 5.6 - 0.5 * (1 - Math.exp(-deadT * 0.8)), cx = p.x, cy = p.y + 0.72, cz = p.z; camera.position.set(cx - Math.sin(deadYaw) * r + jit(), cy + 0.12 + jit(), cz + Math.cos(deadYaw) * r + jit()); camera.lookAt(cx - Math.cos(deadYaw) * 0.42, cy + 0.45, cz - Math.sin(deadYaw) * 0.42); camera.fov = 46; camera.updateProjectionMatrix(); world.sky.material.uniforms.dd.value.set(cx - camera.position.x, cy + 0.95 - camera.position.y, cz - camera.position.z).normalize(); world.sky.material.uniforms.dr.value = 0.285; return; }
+  const win = mode === 'win', w = lead(); yaw += ang(w - yaw) * (1 - Math.exp(-dt * (sim.state === 'contact' ? 4.5 : 2.6))); focus.x = damp(focus.x, p.x, 13, dt); focus.z = damp(focus.z, p.z, 13, dt); const base = level.plats[sim.foot].y; focus.y = damp(focus.y, (sim.state === 'fall' ? p.y : base * 0.45 + p.y * 0.55) + 0.95, sim.state === 'fall' ? 14 : 7, dt);
+  let pt = 0.40, d = 9.0, yw = yaw; if (win) { winT += dt; const k = Math.min(1, winT * 0.5); yw = yaw - 0.34 * k * k * (3 - 2 * k); pt = 0.07; d = 10.8; } camD = damp(camD, d, 4, dt); dir.set(-Math.sin(yw) * Math.cos(pt), Math.sin(pt), Math.cos(yw) * Math.cos(pt)); camera.position.copy(focus).addScaledVector(dir, camD); camera.position.x += jit(); camera.position.y += jit(); camL.copy(focus); if (!win) { camL.x += Math.sin(yw) * 6; camL.z -= Math.cos(yw) * 6; } camL.y += win ? 0.5 : 0.75; camera.lookAt(camL);
+  fovK = Math.max(0, fovK - dt * 1.6); camera.fov = damp(camera.fov, 58 + 13 * fovK * fovK + (sim.state === 'fall' ? 9 : 0) - (win ? 6 : 0), 9, dt); camera.updateProjectionMatrix();
 }
 
 // ---------------------------------------------------------------- loop
-const fr = new THREE.Frustum(), fm = new THREE.Matrix4(), sp = new THREE.Sphere();
-function cull() { camera.updateMatrixWorld(); fr.setFromProjectionMatrix(fm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); for (const v of views) { sp.center.copy(v.p.pos); sp.radius = v.p.bound + 2.2; v.g.visible = v.scale > 0.02 && (sp.center.distanceToSquared(focus) < 144 || fr.intersectsSphere(sp)); v.lod(sp.center.distanceTo(camera.position)); } }
-const DT = 1 / 120, pp = sim.p.clone(), pl = sim.lean.clone(), tip = new THREE.Vector3(), lean = new THREE.Vector2(), land = new THREE.Vector3(); let acc = 0, last = performance.now(), T = 0, slow = 1; const HH = (window.HH = { sim, level, views, hero, camera, scene, renderer, ui, step, start, world, fx, get mode() { return mode; }, set mode(v) { mode = v; }, bot, set yaw(v) { yaw = v; }, set pitch(v) { pitch = v; }, set zoom(v) { zoom = v; }, get yaw() { return yaw; }, fps: 0, focus, snap, on, sound, ui });
+const DT = 1 / 120, pp = { ...sim.p }, tip = new THREE.Vector3(), vel = new THREE.Vector3(), lean = { x: 0, z: 0 }, land = new THREE.Vector3(); let acc = 0, last = performance.now(), T = 0, face0 = 0;
+const HH = (window.HH = { sim, level, views, hero, camera, scene, renderer, ui, step, start, world, fx, bot, sound, board, inp, focus, get mode() { return mode; }, get yaw() { return yaw; }, fps: 0, die: () => { sim.p.y = 0; } });
+const near = (o) => { const x = o.x - camera.position.x, z = o.z - camera.position.z; return Math.abs(x * Math.sin(yaw) - z * Math.cos(yaw)) < 4.6 && x * x + z * z < 90; }; // props between the lens and the hero
 function step(dt) {
-  T += dt; shared.uTime.value = T; const paused = mode === 'pause'; if (paused) dt = 0;
-  if (!gal && !paused) {
-    if (sim.state === 'splat' && sim.st > (mode === 'play' ? 2.6 : 1) && iris.dir === 0) { iris.dir = -1; iris.cb = () => { sim.reset(); snap(); ui.card(null); }; } if (sim.state === 'splat' && sim.st > 0.7 && sim.st < 2.6 && (keys.Space || btn) && iris.dir === 0) { iris.dir = -1; iris.cb = () => { sim.reset(); snap(); ui.card(null); }; }
-    readInput(); acc = Math.min(acc + dt, 0.1); while (acc >= DT) { acc -= DT; pp.copy(sim.p); pl.copy(sim.lean); if (bot && mode === 'play') readInput(); sim.step(DT, inp); if (sim.p.distanceToSquared(pp) > 9) pp.copy(sim.p); for (const e of sim.events) on(e); sim.events.length = 0; }
-    const a = acc / DT; tip.lerpVectors(pp, sim.p, a); lean.lerpVectors(pl, sim.lean, a);
-    for (const v of views) v.update(dt, sim); const c = sim.c, v = sim.foot.i >= 0 ? views[sim.foot.i] : null; if ((c || sim.state === 'win') && v) tip.y -= v.sink() * (sim.state === 'win' ? 0 : 1);
-    if (sim.state === 'splat') { hero.flat = sim.st < 0.9 ? 1 : 1 - clamp((sim.st - 0.9) * 5, 0, 1); if (sim.st > 0.9 && !hero.popped) { hero.popped = true; hero.s.vsq = -5; sound.pop(); } } else hero.popped = false;
-    const mv = Math.hypot(inp.x, inp.z) > 0.15; if (mv && sim.state !== 'win') face0 = Math.atan2(inp.x, inp.z); else if (sim.state !== 'win') face0 = yaw + Math.PI; let fw = yaw + Math.PI; const df = ang(face0 - fw); fw += clamp(df, -1.15, 1.15) * (Math.abs(df) > 2.2 ? 0.25 : 0.8); if (sim.state === 'win') fw = hero.yaw; if (mode === 'title') fw = Math.atan2(camera.position.x - tip.x, camera.position.z - tip.z) + 0.45;
-    const st = { tip, lean, v: sim.v, comp: c ? c.comp : 0, charge: c ? c.charge : 0, yaw: fw, st: sim.st, mode: sim.state === 'splat' && sim.st > 0.95 ? 'pogo' : sim.state }; hero.update(dt, st);
-    if (geyser) { geyser.t -= dt; fx.jet(geyser.p, tmp2.set(0, 1, 0), 5, 0xffffff, 15, 0.16, 0.14); if (geyser.t < 0) geyser = null; }
-    const load = mode === 'play' && sim.c && !sim.c.plat.def.auto && inp.charge && sim.c.charge > 0.04, pr = load ? sim.preview(inp, fx.arc, land) : mode === 'play' && sim.state === 'air' ? sim.predict(inp, land) : null; fx.showArc(load && pr ? pr.count : 0, T, camera); fx.mark.visible = !!pr?.plat;
-    if (pr?.plat) { // green ring = food, red = the table
-      fx.mark.position.copy(land); fx.mark.quaternion.setFromUnitVectors(tmp2.set(0, 1, 0), pr.n); const good = pr.plat.i >= 0 && land.y > sim.footY - 7 && pr.n.y > 0.4; fx.ringM.material.color.set(good ? (pr.plat === sim.foot ? 0xffffff : 0x8dff4a) : 0xff3b4e); const k = (0.95 + 0.12 * Math.sin(T * 12)) * clamp(land.distanceTo(camera.position) / 8, 0.9, 2); fx.mark.scale.setScalar(k); }
-    sound.update(dt, sim, mode); post.uniforms.uSpeed.value = damp(post.uniforms.uSpeed.value, sim.state === 'tumble' ? clamp(-sim.v.y / 30, 0, 1) : sim.v.y > 13.5 && mode === 'play' ? 0.55 : 0, 8, dt);
-    if (mode === 'win' && winT > 3.4) { mode = 'report'; ui.report(sim); sound.scribble(); setTimeout(() => sound.stamp(), 1150); }
-    ui.update(sim, dt, mode);
-  } else if (gal) for (const v of gal.views) { v.update(dt, sim); v.g.position.y -= 0; }
-  if (iris.dir) { iris.r = clamp(iris.r + iris.dir * dt * (iris.dir < 0 ? 4.4 : 3.4), 0, 1.4); if (iris.dir < 0 && iris.r <= 0) { iris.cb?.(); iris.cb = null; iris.dir = 1; } else if (iris.dir > 0 && iris.r >= 1.4) { iris.dir = 0; iris.r = 2; } } post.uniforms.uIris.value = iris.dir ? iris.r : 2;
-  cam(dt, tip); cull(); if (!paused) fx.update(dt, T, camera); world.update(T, dt, gal ? tmp.set(0, 0, 0) : focus, camera); post.uniforms.uT.value = T; composer.render();
+  const real = dt; T += dt; shared.uTime.value = T; if (mode === 'pause') dt = 0; if (freeze > 0) { freeze -= dt; dt = 0; } slow = damp(slow, 1, 3.2, dt); const gdt = dt * (sim.state === 'fall' ? slow : 1); dashB -= dt; hiB -= dt; readInput();
+  if (dt > 0) { acc = Math.min(acc + gdt, 0.1); while (acc >= DT) { acc -= DT; Object.assign(pp, sim.p); if (bot && mode === 'play') Object.assign(inp, bot.update(DT)); sim.step(DT, inp); if (inp.dash && sim.d) inp.dash = false; if (sim.events.length) { const E = sim.events.splice(0); for (const e of E) on(e); } if (Math.hypot(pp.x - sim.p.x, pp.y - sim.p.y, pp.z - sim.p.z) > 2) Object.assign(pp, sim.p); } }
+  const a = acc / DT; tip.set(pp.x + (sim.p.x - pp.x) * a, pp.y + (sim.p.y - pp.y) * a, pp.z + (sim.p.z - pp.z) * a); vel.set(sim.v.x, sim.v.y, sim.v.z); const c = sim.c, comp = c ? 0.3 * Math.sin(Math.min(1, c.t / (c.q.auto ? 0.15 : 0.1)) * Math.PI) ** 0.7 : 0; if (c) tip.y = views[c.q.i].g.position.y - (c.q.kind === 'bam' || c.q.kind === 'dry' ? 0.05 : c.q.kind === 'panda' ? Math.max(0, views[c.q.i].sq || 0) * 1.5 : 0);
+  if (dt > 0) { lean.x = damp(lean.x, clamp(sim.v.x * 0.035 + inp.x * 0.12, -0.42, 0.42), 12, dt); lean.z = damp(lean.z, clamp(sim.v.z * 0.035 + inp.z * 0.12, -0.42, 0.42), 12, dt); }
+  if (sim.d) face0 = Math.atan2(sim.d.x, sim.d.z); else { const f = Math.atan2(Math.sin(yaw), -Math.cos(yaw)), m = Math.hypot(inp.x, inp.z) > 0.2 ? ang(Math.atan2(inp.x, inp.z) - f) : 0; face0 = f + clamp(m, -0.9, 0.9) * (Math.abs(m) > 2.2 ? 0.2 : 0.75); } if (mode === 'win') face0 = Math.atan2(camera.position.x - tip.x, camera.position.z - tip.z); if (mode === 'title') face0 = Math.atan2(camera.position.x - tip.x, camera.position.z - tip.z) - 0.5;
+  const heroDt = sim.state === 'dead' ? real : gdt; if (sim.state === 'dead') deadT += real; hero.update(heroDt, { tip, lean, v: vel, comp, yaw: face0, front: mode === 'title' || mode === 'win' || sim.state === 'dead', st: sim.state === 'dead' ? deadT : sim.st, mode: sim.state === 'win' ? 'win' : sim.state === 'dead' ? 'dead' : sim.state === 'fall' ? 'fall' : sim.d ? 'dash' : 'ride' });
+  if (sim.state === 'win' && dt) { tip.y -= 0; }
+  for (const v of views) { const d2 = (v.p.bx - focus.x) ** 2 + (v.p.bz - focus.z) ** 2; v.g.visible = d2 < 105 * 105 && !v.gone && sim.state !== 'dead'; if (d2 < 60 * 60 || v.p.broken || v.bt) v.update(dt, T); } for (const g of gates) { g.update(dt); g.root.visible = sim.state !== 'dead' && !(g.g.cut && near(g.g)); } for (const l of lans) { l.update(dt, T); l.g.visible = sim.state !== 'dead' && !near(l.l); }
+  if (mode === 'play' && sim.state === 'air') { const on = sim.predict(inp, land); fx.mark.visible = !!on && sim.v.y < 9; fx.mark.position.copy(land); fx.mark.position.y += 0.06; fx.ringM.material.color.set(on && on.i > sim.foot ? 0xffd23f : 0xffffff); fx.mark.scale.setScalar(clamp(land.distanceTo(camera.position) / 9, 0.8, 1.5)); } else fx.mark.visible = false;
+  if (mode === 'play') { ui.update(sim); if (sim.state === 'air' || sim.state === 'contact') ui.hint(sim.foot, Math.max(recN, 0)); } sound.update(dt, sim, mode);
+  const U = post.uniforms; U.uSpeed.value = damp(U.uSpeed.value, sim.d ? 1 : sim.state === 'fall' ? 0.5 : sim.v.y > 14.3 && mode === 'play' ? 0.6 : 0, sim.d ? 40 : 8, dt); U.uFlash.value = Math.max(0, U.uFlash.value - real * 9); U.uWipe.value = Math.max(0, U.uWipe.value - real * 3.6); U.uDeath.value = sim.state === 'dead' ? 1 : 0; U.uT.value = T;
+  cam(real, tip); fx.update(sim.state === 'dead' ? real * 0.45 : dt, T, camera); world.update(T, dt, focus, camera, level.plats[sim.foot].zone + clamp((sim.foot - level.plats[sim.foot].zone * 22 - 14) / 8, 0, 1) * (level.plats[sim.foot].zone < 4 ? 0.85 : 0), sim.state === 'dead'); composer.render();
 }
-function loop(now) { const dt = Math.min(0.05, (now - last) / 1000); last = now; HH.fps = HH.fps * 0.95 + (1 / Math.max(dt, 1e-3)) * 0.05; if (!HH.manual) { step(dt); adapt(dt); } requestAnimationFrame(loop); }
-// weak GPU: lower the resolution instead of the frame rate
-let slowT = 0, pr = renderer.getPixelRatio(); function adapt(dt) { slowT = dt > 1 / 42 ? slowT + dt : Math.max(0, slowT - dt * 0.5); if (slowT > 1.5 && pr > 0.75) { slowT = 0; pr = Math.max(0.75, pr * 0.8); renderer.setPixelRatio(pr); resize(); } }
-if (bot && q.has('auto')) start(); if (q.has('manual')) HH.manual = true; requestAnimationFrame(loop); document.body.classList.add('ready'); HH.ready = true;
+function loop(now) { const dt = Math.min(0.05, (now - last) / 1000); last = now; HH.fps = HH.fps * 0.95 + (1 / Math.max(dt, 1e-3)) * 0.05; if (!q.has('manual')) { step(dt); adapt(dt); } requestAnimationFrame(loop); }
+let slowT = 0, pr = renderer.getPixelRatio(); function adapt(dt) { slowT = dt > 1 / 42 ? slowT + dt : Math.max(0, slowT - dt * 0.5); if (slowT > 1.5 && pr > 0.75) { slowT = 0; pr = Math.max(0.75, pr * 0.8); renderer.setPixelRatio(pr); resize(); } } // weak GPU: fewer pixels, same speed
+yaw = lead(); snap(); requestAnimationFrame(loop); HH.ready = true;

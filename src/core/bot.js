@@ -1,59 +1,28 @@
-import { TUNE } from './sim.js';
-// Plays the level: used by the tests and by ?bot=1. `skill` 1 = perfect, lower = sloppy hands.
+import { TUNE as T } from './sim.js'; import { platAt } from './level.js';
+// Knows the physics. h = null: perfect hands. Otherwise a person: late, a little off, eight directions only.
 export class Bot {
-  constructor(sim, skill = 1, rand = Math.random) { this.s = sim; this.skill = skill; this.r = rand; this.out = { x: 0, z: 0, charge: false }; this.plan = null; }
-  next() { const s = this.s, f = s.foot; if (s.c) (this.lp ||= s.p.clone()).copy(s.p); const i = s.foot.i < 0 ? 0 : s.foot.i + 1; return s.level.plats[Math.min(i, s.level.plats.length - 1)]; }
-  aim(pl, tAhead) { // a good landing spot on a platform, where it will be in tAhead seconds
-    let x = pl.pos.x, z = pl.pos.z; const m = pl.opt.move, s = this.s;
-    if (m && m.ax !== 'y') { const f = (t) => Math.sin((t / m.per) * Math.PI * 2 + pl.i) * m.amp, d = f(s.time + tAhead) - f(s.time); if (m.ax === 'r') { x += Math.cos(pl.ang) * d; z += Math.sin(pl.ang) * d; } else { x -= Math.sin(pl.ang) * d; z += Math.cos(pl.ang) * d; } }
-    const from = s.foot.i < 0 ? s.p : s.foot.pos;
-    const ring = pl.def.prims[0]; if (ring.t === 'ring' && ring.R > 0 && pl.kind !== 'donut') { const dx = from.x - x, dz = from.z - z, L = Math.hypot(dx, dz); x += dx / L * ring.R; z += dz / L * ring.R; }
-    if (pl.kind === 'cheese') { const L = pl.def; const q = this.v3 ||= s.p.clone(); q.set(0, 0, -1.1); q.applyQuaternion(pl.quat); x += q.x; z += q.z; }
-    if (pl.kind === 'cake') { const L = Math.hypot(from.x - x, from.z - z); x += (from.x - x) / L * 2.4; z += (from.z - z) / L * 2.4; }
-    return [x + (this.ex || 0), z + (this.ez || 0)];
-  }
-  update() {
-    const s = this.s, o = this.out, T = TUNE; o.charge = false;
-    if (s.state === 'contact') {
-      const c = s.c, tgt = this.next();
-      if (this.cc !== c) { this.cc = c; const e = (1 - this.skill) * 1.6, g = () => (this.r() + this.r() + this.r() - 1.5) * e; this.ex = g(); this.ez = g(); this.wantErr = g() * 0.12; }
-      const v = this.v ||= s.v.clone(); let dy = tgt.pos.y - tgt.off + tgt.def.top - s.p.y + (tgt.opt.move?.ax === 'y' ? tgt.opt.move.amp : 0);
-      const auto = c.plat.def.auto, d = c.plat.def, k = auto ? 0.62 : 1; let apex = 1.25 + (tgt === s.foot ? 1.4 : 0), vy, lx, lz, L;
-      for (let j = 0; j < 8; j++, apex += 0.35) { // jump higher when a low arc cannot cover the distance
-        vy = auto ? auto.v : Math.max(Math.sqrt(2 * T.g * (dy + apex)), T.v0 * c.bounce);
-        const disc = vy * vy - 2 * T.g * dy, tf = (vy + Math.sqrt(Math.max(0, disc))) / T.g, [x, z] = this.aim(tgt, tf + 0.3), lv = Math.min(vy, 14.5);
-        lx = ((x - s.p.x) / tf / k - s.n.x * lv * d.kick - c.vx * d.slip) / (lv * T.reach) / T.lean; lz = ((z - s.p.z) / tf / k - s.n.z * lv * d.kick - c.vz * d.slip) / (lv * T.reach) / T.lean;
-        L = Math.hypot(lx, lz); if (L < 1.02 || auto || vy / c.bounce > T.v1) break;
-      }
-      if (!auto) { const nc = Math.min(1, Math.max(0, (vy / c.bounce - T.v0) / (T.v1 - T.v0))) ** (1 / 0.9) + (this.wantErr || 0); o.charge = c.charge < nc && c.rel < 0 && c.charge < 1; }
-      if (L > 1) { lx /= L; lz /= L; } o.x = lx; o.z = lz;
-      if (!auto && !o.charge && c.rel < 0 && c.t < 0.2) o.charge = dy > 0.5;
-    } else if (s.state === 'air') {
-      const tgt = this.next(), y = tgt.pos.y + tgt.def.top, dy = y - s.p.y, disc = s.v.y * s.v.y - 2 * T.g * dy, tf = disc > 0 ? (s.v.y + Math.sqrt(disc)) / T.g : 0.3;
-      if (s.sk < 1) { const [x, z] = this.aim(tgt, tf), t = Math.max(tf, 0.12), g = (v) => Math.max(-1, Math.min(1, v)); o.x = g(2 * ((x - s.p.x) - s.v.x * t) / (t * t) / T.air / s.sk) * 0.7; o.z = g(2 * ((z - s.p.z) - s.v.z * t) / (t * t) / T.air / s.sk) * 0.7; return o; }
-      const [x, z] = this.aim(tgt, tf), t = Math.max(tf, 0.12); let ax = (x - s.p.x) / t / T.run, az = (z - s.p.z) / t / T.run; const L = Math.hypot(ax, az); if (L > 1) { ax /= L; az /= L; } o.x = ax; o.z = az;
-    } else { o.x = o.z = 0; }
-    return o;
-  }
-}
-
-// A person at a keyboard: eight directions, 0.2 s late, aims the camera a few degrees off, misjudges the charge.
-export class Human {
-  constructor(sim, rand, o = {}) { this.s = sim; this.r = rand; this.o = { delay: 0.2, aim: 0.1, charge: 0.16, dead: 0.45, ...o }; this.b = new Bot(sim, 1, rand); this.out = { x: 0, z: 0, charge: false }; this.q = []; this.t = 0; this.land = sim.p.clone(); this.keys = [0, 0]; }
-  g() { return this.r() + this.r() + this.r() - 1.5; }
+  constructor(sim, rand = Math.random, h = null) { this.s = sim; this.r = rand; this.h = h; this.o = { x: 0, z: 0, hi: false, dash: false, fx: 0, fz: -1 }; this.q = []; this.t = 0; this.n = [0, 0, 0]; this.k = [0, 0]; }
+  g() { return (this.r() + this.r() + this.r() - 1.5) / 0.75; }
+  fall(y, vy) { const dy = y - this.s.p.y, D = vy * vy - 2 * T.g * dy; return D < 0 ? 0 : (vy + Math.sqrt(D)) / T.g; }
   update(dt) {
-    const s = this.s, o = this.out, H = this.o; this.t += dt; const tgt = this.b.next();
-    if (s.c && s.c !== this.cc) { this.cc = s.c; this.dirSet = false; this.err = this.g() * H.aim * 1.6; this.cerr = this.g() * H.charge * 1.6; this.q.length = 0; }
-    let [x, z] = this.b.aim(tgt, 0.5); const dx = x - s.p.x, dz = z - s.p.z, a = (this.dirSet && s.state !== 'contact') ? this.dir : (this.dir = Math.atan2(dx, dz) + (this.err || 0)), fx = Math.sin(a), fz = Math.cos(a); this.dirSet = true;
-    if (s.state === 'contact') { // hold space and forward, let go when it looks about right
-      const dy = tgt.pos.y - tgt.off + tgt.def.top - s.p.y, c = s.c, need = Math.sqrt(2 * TUNE.g * Math.max(0.4, dy + 1.1)) / c.bounce, want = Math.min(1, Math.max(0, (need - TUNE.v0) / (TUNE.v1 - TUNE.v0))) + (this.cerr || 0);
-      o.charge = c.t < 0.12 || c.charge < want; const far = 1; if (c.t < 0.05) { this.look = this.t + H.delay; this.per = this.g() * 0.8; this.ready = false; } else if (this.t >= this.look && !c.plat.def.auto) { // let go of space when the arc reaches the food
-        this.look = this.t + H.delay * 0.5; const L = Math.hypot(dx, dz), p = s.preview({ x: fx, z: fz }, this.pts ||= [], this.land); this.ready = !!p && (!p.plat || ((this.land.x - s.p.x) * dx + (this.land.z - s.p.z) * dz) / L > L - 0.5 + this.per); } if (this.ready === false && c.t > 0.12 && c.charge < 1) o.charge = true;  o.x = fx * far; o.z = fz * far; this.held = { x: o.x, z: o.z }; this.keys = [far, 0]; this.next = this.t; return o;
-    }
-    o.charge = true; if (s.state !== 'air') { o.x = o.z = 0; return o; }
-    if (this.t >= (this.next || 0)) { this.next = this.t + 0.05; const p = s.predict(this.held || { x: 0, z: 0 }, this.land), T2 = Math.max(0.05, (s.v.y + Math.sqrt(Math.max(0, s.v.y ** 2 - 2 * TUNE.g * (tgt.pos.y + tgt.def.top - s.p.y)))) / TUNE.g); let ex, ez; if (p && p.plat === tgt) { ex = x - this.land.x; ez = z - this.land.z; } else { ex = x - s.p.x - s.v.x * T2; ez = z - s.p.z - s.v.z * T2; } const f = ex * fx + ez * fz, r = ex * fz - ez * fx, m = tgt.def.rad * 0.45, [kf, kr] = this.keys; // watch the ring: on the food = keep doing it, past it = let go or pull back, short = push
-      this.q.push([this.t + H.delay, f > m ? 1 : f < -m * 1.6 ? -1 : f < -m * 0.7 ? 0 : kf, Math.abs(r) > H.dead ? Math.sign(r) : 0]); }
-    while (this.q.length && this.q[0][0] <= this.t) { const e = this.q.shift(); this.keys = [e[1], e[2]]; }
-    const [f, r] = this.keys; let ox = fx * f + fz * r, oz = fz * f - fx * r; const L = Math.hypot(ox, oz); if (L > 1) { ox /= L; oz /= L; } o.x = ox; o.z = oz; this.held = { x: ox, z: oz }; return o;
+    const s = this.s, o = this.o, F = s.L.plats, h = this.h; this.t += dt; o.dash = false; if (s.time < 0.02) this.up = false; if (s.c) this.up = true; if (!this.up) { o.x = o.z = 0; o.hi = false; return o; } const q = F[Math.min(F.length - 1, s.foot + 1)]; if (s.c && s.c !== this.cc) { this.cc = s.c; this.n = h ? [this.g() * h.aim, this.g() * h.aim, this.g() * h.time] : [0, 0, 0]; this.k = [0, 0]; this.q.length = 0; this.slip = h && this.r() < h.slip; this.shot = false; }
+    const lan = q.lans.find((l) => !l.cut), gate = q.gate && !q.gate.cut ? q.gate : null;
+    if (s.state === 'contact') { let hi = true; if (!lan && !gate) { const tf = (T.lo + Math.sqrt(Math.max(0, T.lo ** 2 - 2 * T.g * (q.y - s.p.y)))) / T.g, D = Math.hypot(q.x - s.p.x, q.z - s.p.z); hi = T.lo ** 2 / 2 / T.g < q.y - s.p.y + 0.35 + (q.ay ? 1 : 0) || D > tf * T.run * 0.93 + 0.1; } if (this.slip) hi = !hi; o.hi = hi; return this.steer(q, lan, 0.4, dt); }
+    o.hi = false; if (s.state !== 'air') { o.x = o.z = 0; return o; }
+    if (lan) { const dx = lan.x - s.p.x, dz = lan.z - s.p.z, D = Math.hypot(dx, dz), hy = Math.abs(lan.y - s.p.y - 1.1); if (s.dashes && !s.d && D < 3.6 + this.n[2] * 6 && hy < 1.35 && s.v.y < 7) { this.dash(dx, dz, D); return o; } return this.steer({ x: lan.x, z: lan.z, y: lan.y - 1.6, fly: true }, null, Math.max(0.12, this.fall(lan.y - 1.6, s.v.y)), dt); }
+    const t = Math.max(0.03, this.fall(q.kind === 'bell' ? q.y - 1 : q.y, s.v.y)), [tx, , tz] = platAt(q, s.time + t), dx = tx - s.p.x, dz = tz - s.p.z, D = Math.hypot(dx, dz);
+    if (gate) { const d = -((s.p.x - gate.x) * gate.nx + (s.p.z - gate.z) * gate.nz); if (d < 1.9 + this.n[2] * 5 && d > 0 && s.dashes && !s.d) { this.dash(dx, dz, D); return o; } }
+    else if (s.dashes && !s.d && D - q.r * 0.5 > t * T.run + (h ? 1.1 : 0.05) && s.v.y < 0.6 + this.n[2] * 14) { this.dash(dx, dz, D); return o; }
+    return this.steer(q, null, t, dt);
+  }
+  dash(dx, dz, D) { const o = this.o, e = this.h ? this.n[0] * 0.18 : 0, c = Math.cos(e), n = Math.sin(e); o.x = (dx * c - dz * n) / D; o.z = (dx * n + dz * c) / D; o.dash = true; this.q.length = 0; this.k = [1, 0]; }
+  steer(q, lan, t, dt) {
+    const s = this.s, o = this.o, h = this.h; if (lan) q = { ...lan, fly: true }; const [px, , pz] = q.fly || q.bx === undefined ? [q.x, 0, q.z] : platAt(q, s.time + t); let dx = px - s.p.x, dz = pz - s.p.z;
+    if (!h) { const a = 1 / Math.max(t, 0.03) / T.run; let x = dx * a, z = dz * a; const l = Math.hypot(x, z); if (l > 1) { x /= l; z /= l; } o.x = x; o.z = z; return o; }
+    // person: frame turned towards the next pole, keys on/off, decisions arrive late but anticipate a bit
+    const a = Math.atan2(q.x - (s.L.plats[s.foot].x), q.z - (s.L.plats[s.foot].z)) + this.n[0] * 0.05, fx = Math.sin(a), fz = Math.cos(a), ld = h.delay * (1 + this.n[2]), ex = dx - s.v.x * ld + fx * this.n[1], ez = dz - s.v.z * ld + fz * this.n[1], f = ex * fx + ez * fz, r = ex * fz - ez * fx + this.n[0] * 0.6, vf = s.v.x * fx + s.v.z * fz, slide = vf * Math.abs(vf) / (2 * T.brake), vr = s.v.x * fz - s.v.z * fx, sr = vr * Math.abs(vr) / (2 * T.brake);
+    if ((this.nx = (this.nx || 0) - dt) <= 0) { this.nx = 0.03; this.q.push([this.t + h.delay, f > slide + 0.12 ? 1 : f < slide - 0.4 ? -1 : 0, Math.abs(r - sr) > 0.42 ? Math.sign(r - sr) : 0]); if (!this.s.c && s.st < 0.04 && !this.k[0]) this.k = [1, 0]; } while (this.q.length && this.q[0][0] <= this.t) { const e = this.q.shift(); this.k = [e[1], e[2]]; }
+    const [kf, kr] = this.k; let x = fx * kf + fz * kr, z = fz * kf - fx * kr; const l = Math.hypot(x, z); if (l > 1) { x /= l; z /= l; } o.x = x; o.z = z; return o;
   }
 }
+export const HANDS = { newbie: { delay: 0.24, aim: 0.5, time: 0.16, slip: 0.07 }, player: { delay: 0.19, aim: 0.36, time: 0.1, slip: 0.025 }, master: { delay: 0.14, aim: 0.2, time: 0.05, slip: 0.004 } };

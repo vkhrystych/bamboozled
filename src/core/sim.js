@@ -1,208 +1,69 @@
-import * as THREE from 'three';
-import { sdShape } from './shapes.js';
-import { movePlatform } from './level.js';
-
+import { movePlat, platAt } from './level.js';
+// The whole feel of the game. One hop never stops: land, 0.1 s of spring, up again.
 export const TUNE = {
-  g: 22, v0: 7.6, v1: 13.7,           // free hop / fully charged launch speed
-  chargeTime: 0.6, holdMax: 2.6,    // seconds to full charge / before the spring gives up
-  lean: 0.35, leanAir: 8, leanGround: 9,
-  air: 15, brake: 11, run: 5.4, reach: 1.15, // air speed, how fast you reach it, how fast you stop with no keys held
-  ledge: 0.7,                        // clip an edge by less than this and you still make it
-  fall: 7,                            // metres below the last footing = you are done
-  tipR: 0.1, bodyR: 0.32, body: [0.95, 1.95],
+  g: 26, lo: 9.9, hi: 14.1, contact: 0.1,        // small hop, big hop (Space held while on the pole)
+  run: 6.8, acc: 40, brake: 28,                  // air speed, how fast you reach it, how fast you stop
+  dash: 18.5, dashT: 0.15, dashUp: 3.4, cutUp: 6.6, // blade dash; pop-up after it; pop-up after a cut lantern
+  forg: 0.22, ledge: 0.38, kick: 1.3,            // rim forgiveness, how far below the rim still counts, off-centre throw
+  kill: 1.75,                                    // the stakes are this tall
 };
-export const FLOOR = { i: -1, kind: 'table', zone: 0, floor: true, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), inv: new THREE.Quaternion(), vel: new THREE.Vector3(), off: 0, dead: 0, topY: 0, opt: {}, def: { bounce: 1, soft: 0.8, dent: 0.02, slip: 0.2, kick: 0, squash: 0, shear: 0, top: 0 } };
-export const DISH = { ...FLOOR, i: -2, kind: 'dish', floor: false, dish: true, def: { ...FLOOR.def, bounce: 0.8, slip: 0.7, kick: 0.6 } };
-
-const V = () => new THREE.Vector3(), _l = V(), _a = V(), _n = V(), _q = V();
-const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-
+const V = (x = 0, y = 0, z = 0) => ({ x, y, z });
 export class Sim {
-  constructor(level) {
-    this.level = level; this.events = []; this.time = 0;
-    this.p = V(); this.v = V(); this.lean = new THREE.Vector2(); this.n = V(); this.hit = null;
-    this.falls = 0; this.hops = 0; this.total = 0; this.best = 0; this.running = false;
-    this.reset();
-  }
-  reset() {
-    this.p.copy(this.level.start); this.p.y = 1.6; this.v.set(0, 0, 0); this.lean.set(0, 0);
-    this.state = 'air'; this.c = null; this.foot = FLOOR; this.footY = 0; this.climb = 0; this.peak = 0; this.st = 0; this.sk = 1; this.spin = 0; this.maxI = -1;
-    for (const p of this.level.plats) { p.landed = false; p.dead = 0; p.off = 0; }
-    this.emit('spawn');
-  }
+  constructor(level) { this.L = level; this.p = V(); this.v = V(); this.events = []; this.deaths = 0; this.best = 0; this.total = 0; this.from = 0; this.reset(); }
   emit(type, o = {}) { this.events.push({ type, ...o }); }
-
-  // distance to the world; remembers which thing was closest in this.hit
-  sd(x, y, z, cam = false) {
-    let d = y, hit = FLOOR;
-    if (H2(x, z) > this.level.tableR) d = y + 60;
-    for (const p of this.level.plats) {
-      if (p.dead > 0) continue;
-      const dx = x - p.pos.x, dy = y - p.pos.y, dz = z - p.pos.z, b = p.bound + 1.2;
-      if (dx * dx + dy * dy + dz * dz > b * b) { continue; }
-      _l.set(dx, dy, dz).applyQuaternion(p.inv);
-      const e = sdShape(p.shape, _l.x, _l.y, _l.z); if (e < d) { d = e; hit = p; }
+  reset() {
+    const { plats, lans, gates } = this.L; for (const p of plats) { p.ox = p.oz = p.vx = p.vz = p.dip = p.vd = 0; p.broken = false; p.hits = 0; } for (const l of lans) l.cut = false; for (const g of gates) g.cut = false;
+    this.time = 0; this.climb = 0; this.foot = this.from; this.max = this.from; const f = plats[this.from]; for (const p of plats) movePlat(p, 0, 0);
+    const [sx, , sz] = platAt(f, 0.41); Object.assign(this.p, { x: sx, y: f.y + 2.2, z: sz }); Object.assign(this.v, V()); this.state = 'air'; this.st = 0; this.c = null; this.dashes = 1; this.d = null; this.clean = 0; this.ran = false; this.split = 0; this.emit('spawn');
+  }
+  step(dt, inp) {
+    const T = TUNE, p = this.p, v = this.v; this.time += dt; this.st += dt; if (this.ran && this.state !== 'dead' && this.state !== 'win') { this.climb += dt; this.total += dt; }
+    for (const q of this.L.plats) if (Math.abs(q.i - this.foot) < 12) movePlat(q, this.time, dt);
+    if (this.state === 'dead' || this.state === 'win') return;
+    if (this.state === 'contact') return this.contact(dt, inp);
+    if (inp.x || inp.z) this.ran = true;
+    const ox = p.x, oy = p.y, oz = p.z;
+    if (this.state === 'fall') { v.y -= T.g * dt; v.x *= 1 - 2 * dt; v.z *= 1 - 2 * dt; }
+    else if (this.d) { const d = this.d; d.t -= dt; v.x = d.x * T.dash; v.z = d.z * T.dash; v.y = 0; if (d.t <= 0) { v.x = d.x * T.run; v.z = d.z * T.run; v.y = d.cut ? T.cutUp : T.dashUp; this.d = null; } }
+    else {
+      const tx = inp.x * T.run, tz = inp.z * T.run, push = Math.hypot(inp.x, inp.z) > 0.08, dx = tx - v.x, dz = tz - v.z, L = Math.hypot(dx, dz), a = (push ? T.acc : T.brake) * dt; if (L <= a) { v.x = tx; v.z = tz; } else { v.x += dx / L * a; v.z += dz / L * a; } v.y -= T.g * dt;
+      if (inp.dash && this.dashes > 0) { let x = inp.x, z = inp.z, l = Math.hypot(x, z); if (l < 0.2) { x = inp.fx; z = inp.fz; l = Math.hypot(x, z) || 1; } this.d = { x: x / l, z: z / l, t: T.dashT, cut: false }; this.dashes--; this.ran = true; this.emit('dash', { x: x / l, z: z / l }); }
     }
-    for (const t of this.level.tower) {
-      if (y < t.y - 3 || y > t.y + t.h + 3) continue;
-      const a = H2(x - t.x, z - t.z) - (t.r + (cam ? 0.5 : 0)), b = Math.abs(y - t.y - t.h / 2) - t.h / 2;
-      const e = H2(Math.max(a, 0), Math.max(b, 0)) + Math.min(Math.max(a, b), 0); if (e < d) { d = e; hit = DISH; }
-    }
-    this.hit = hit; return d;
+    p.x += v.x * dt; p.y += v.y * dt; p.z += v.z * dt;
+    if (this.state !== 'fall') { this.blade(ox, oy, oz); this.fences(ox, oz); if (this.poles(oy)) return; }
+    const F = this.L.plats; let low = 1e9; for (let i = Math.max(0, this.foot - 1); i <= Math.min(F.length - 1, this.foot + 2); i++) if (F[i].kind !== 'bell') low = Math.min(low, F[i].y);
+    if (this.state === 'air' && !this.d && p.y < low - 1.3) { this.state = 'fall'; this.st = 0; this.emit('fall'); }
+    const kill = p.y < low - 1 ? this.L.ground(p.x, p.z) + T.kill : -1e9; if (p.y < kill) { p.y = kill; this.state = 'dead'; this.st = 0; this.deaths++; const n = this.max; const rec = n > this.best; this.best = Math.max(this.best, n); this.emit('dead', { n, rec, time: this.split, vx: v.x, vz: v.z, vy: v.y }); }
   }
-  normal(x, y, z, out) {
-    const e = 0.02, h = this.hit;
-    out.set(this.sd(x + e, y, z) - this.sd(x - e, y, z), this.sd(x, y + e, z) - this.sd(x, y - e, z), this.sd(x, y, z + e) - this.sd(x, y, z - e));
-    this.hit = h; if (out.lengthSq() < 1e-12) out.set(0, 1, 0); return out.normalize();
+  blade(ox, oy, oz) { // lanterns and the bell: closest point of this step's move, measured from the rider's chest
+    const p = this.p; if (this.d || this.cutGrace > this.time) for (const l of this.L.lans) if (!l.cut && Math.hypot(l.x - p.x, l.y - p.y - 1.1, l.z - p.z) < 1.75) { l.cut = true; this.dashes = 1; if (this.d) this.d.cut = true; else this.v.y = Math.max(this.v.y, TUNE.cutUp); this.emit('lantern', { l }); }
+    if (this.d) this.cutGrace = this.time + 0.09;
+    const b = this.L.plats[this.L.count - 1]; if (this.foot >= this.L.count - 3 && Math.hypot(b.x - p.x, b.z - p.z) < 1.5 && p.y > b.y - 1.8 && p.y < b.y + 3.2) { this.state = 'win'; this.st = 0; this.split = this.climb; this.max = this.best = b.i; this.v.x = this.v.y = this.v.z = 0; this.emit('win'); }
   }
-  axis(out = V()) { return out.set(this.lean.x, 1, this.lean.y).normalize(); }
-
-  step(dt, inp) { // inp: { x, z (world lean wish, |.|<=1), charge }
-    this.time += dt; this.st += dt;
-    for (const p of this.level.plats) {
-      if (p.dead > 0) { p.dead -= dt; if (p.dead <= 0) { p.dead = 0; this.emit('regrow', { plat: p }); } }
-      if (p.crack > 0) { p.crack -= dt; if (p.crack <= 0 && this.c?.plat !== p) { p.dead = 4; this.emit('crumble', { plat: p }); } else if (p.crack <= 0) p.crack = 0.05; }
-      movePlatform(p, this.time, dt);
-    }
-    if (this.running && this.state !== 'win') { this.total += dt; if (this.state !== 'splat') this.climb += dt; }
-    if (this.state === 'air') this.airStep(dt, inp);
-    else if (this.state === 'contact') this.contactStep(dt, inp);
-    else if (this.state === 'tumble') this.tumbleStep(dt);
-    if (this.state === 'air' || this.state === 'contact') this.peak = Math.max(this.peak, this.footY);
+  fences(ox, oz) {
+    const p = this.p, v = this.v; for (const g of this.L.gates) { if (g.cut) continue; const s = (p.x - g.x) * g.nx + (p.z - g.z) * g.nz, w = (ox - g.x) * g.nx + (oz - g.z) * g.nz, side = w < 0 ? -1 : 1; if (s * side > 0.32 || Math.abs(w) > 3) continue; const lat = Math.abs((p.x - g.x) * g.nz - (p.z - g.z) * g.nx); if (lat > g.hw || p.y > g.top) continue;
+      if (this.d || this.cutGrace > this.time) { g.cut = true; this.emit('gate', { g, y: p.y + 1.1 }); } else { const vn = (v.x * g.nx + v.z * g.nz) * -side; if (vn > 0) { v.x += g.nx * side * vn * 1.7; v.z += g.nz * side * vn * 1.7; this.emit('bonk', { power: vn, gate: g }); } const k = 0.33 - s * side; p.x += g.nx * side * k; p.z += g.nz * side * k; } }
   }
-
-  airStep(dt, inp) {
-    const T = TUNE, { p, v, lean } = this, k = 1 - Math.exp(-T.leanAir * dt);
-    lean.x += (inp.x * T.lean - lean.x) * k; lean.y += (inp.z * T.lean - lean.y) * k;
-    steer(v, inp, dt, this.sk, this.lv0);
-    v.y = Math.max(v.y - T.g * dt, -36); p.addScaledVector(v, dt);
-    // tip first
-    if (this.sd(p.x, p.y, p.z) < 0) {
-      const d = this.sd(p.x, p.y, p.z), hit = this.hit, n = this.normal(p.x, p.y, p.z, _n);
-      if (n.y > 0.4) {
-        const rel = v.y - hit.vel.y;
-        p.addScaledVector(n, -d);
-        if (rel < 0.5) return this.land(hit, n, -rel);
-      } else if (hit.i >= 0 && v.y < 3 && this.ledge(hit)) { return this.land(hit, _n.set(0, 1, 0), Math.max(4, -v.y));
-      } else { p.addScaledVector(n, -d); const vn = v.dot(n); if (vn < 0) { v.addScaledVector(n, -1.3 * vn); this.emit('bonk', { plat: hit, power: -vn, at: p.clone(), n: n.clone() }); } }
-    }
-    this.axis(_a);
-    for (const h of T.body) {
-      _q.copy(p).addScaledVector(_a, h); const d = this.sd(_q.x, _q.y, _q.z) - T.bodyR;
-      if (d < 0) {
-        const hit = this.hit, n = this.normal(_q.x, _q.y, _q.z, _n);
-        if (hit.i >= 0) { // food only nudges you sideways, it never stops the climb
-          const ox = _q.x - hit.pos.x, oz = _q.z - hit.pos.z, L = H2(ox, oz) || 1, k = Math.min(0.05, -d); p.x += ox / L * k; p.z += oz / L * k; const vn = (v.x * ox + v.z * oz) / L; if (vn < 0) { v.x -= ox / L * vn; v.z -= oz / L * vn; if (vn < -2) this.emit('bonk', { plat: hit, power: -vn, at: _q.clone(), n: n.clone() }); }
-        } else { p.addScaledVector(n, -d); const vn = v.dot(n); if (vn < 0) { v.addScaledVector(n, -1.4 * vn); if (vn < -1) this.emit('bonk', { plat: hit, power: -vn, at: _q.clone(), n: n.clone() }); } }
-      }
-    }
-    if (p.y < this.footY - T.fall && v.y < 0) { this.state = 'tumble'; this.st = 0; this.from = this.footY; this.emit('tumble', { from: this.footY, plat: this.foot }); }
+  poles(oy) {
+    const T = TUNE, p = this.p, v = this.v; for (const q of this.L.plats) { if (q.broken || q.kind === 'bell' || Math.abs(q.i - this.foot) > 6) continue; const dx = p.x - q.x, dz = p.z - q.z, d = Math.hypot(dx, dz); if (d > q.r + 0.6) continue;
+      if (v.y <= 0.01 && oy >= q.y - T.ledge && p.y <= q.y && d < q.r + T.forg) { this.land(q, dx, dz, d); return true; }
+      if (p.y < q.y - T.ledge && d < q.r + 0.1) { const nx = dx / (d || 1), nz = dz / (d || 1), vn = v.x * nx + v.z * nz; p.x = q.x + nx * (q.r + 0.1); p.z = q.z + nz * (q.r + 0.1); if (vn < 0) { v.x -= nx * vn * 1.4; v.z -= nz * vn * 1.4; if (vn < -1.5) { q.vx -= nx * -vn * -0.4; this.emit('bonk', { power: -vn, q }); } } } }
+    return false;
   }
-
-  // the stick hit the side just under the rim: put it on top, a little way in
-  ledge(hit) {
-    const p = this.p, dx = hit.pos.x - p.x, dz = hit.pos.z - p.z, L = H2(dx, dz) || 1, x = p.x + dx / L * 0.22, z = p.z + dz / L * 0.22; if (this.sd(x, p.y + TUNE.ledge, z) < 0) return false;
-    let y = p.y + TUNE.ledge; for (let i = 0; i < 14; i++) { const d = this.sd(x, y, z); if (d < 0.005) break; y -= d; } if (y < p.y - 0.05 || this.hit !== hit) return false; p.set(x, y, z); return true;
+  land(q, dx, dz, d) {
+    const p = this.p, v = this.v, k = d > q.r ? q.r / d : 1; dx *= k; dz *= k; this.d = null; const imp = -v.y; q.hits++; const first = q.i > this.max; this.foot = q.i; if (first) { this.max = q.i; this.split = this.climb; } this.dashes = 1;
+    const center = d < q.r * 0.36; this.clean = center ? this.clean + 1 : 0; this.c = { q, dx, dz, t: 0, hi: false, imp }; this.state = 'contact'; this.st = 0; p.y = q.y;
+    q.vx += v.x * 0.28 + dx / q.r * 1.3; q.vz += v.z * 0.28 + dz / q.r * 1.3; q.vd -= imp * 0.22; this.emit('land', { q, dx, dz, imp, first, center });
   }
-
-  land(hit, n, impact) {
-    const { p, v } = this, local = p.clone().sub(hit.pos).applyQuaternion(hit.inv), def = hit.def;
-    this.state = 'contact'; this.st = 0; this.n.copy(n); this.hops++;
-    let bounce = def.bounce, yolk = false, wedge = false;
-    if (def.yolk && H2(local.x, local.z) < def.yolk.r) { bounce = def.yolk.bounce; yolk = true; }
-    if (hit.kind === 'donut' && H2(local.x, local.z) < 0.36 * (hit.opt.s || 1)) { bounce *= 0.8; wedge = true; }
-    this.c = { plat: hit, local, t: 0, rel: -1, charge: 0, impact, sink: 0, comp: 0, bounce, yolk, wedge, vx: v.x - hit.vel.x, vz: v.z - hit.vel.z, soft: def.soft * (wedge ? 2 : 1) };
-    const first = !hit.landed && hit.i >= 0; hit.landed = true;
-    this.foot = hit; this.footY = p.y; if (hit.i > this.maxI) this.maxI = hit.i; this.best = Math.max(this.best, this.footY);
-    if (def.crumble && !hit.crack) hit.crack = 0.9;
-    v.set(0, 0, 0); this.emit('land', { plat: hit, local, impact, n: n.clone(), first, yolk, wedge });
-    if (def.win) { this.state = 'win'; this.running = false; this.emit('win'); }
+  contact(dt, inp) {
+    const T = TUNE, c = this.c, q = c.q, p = this.p, v = this.v; c.t += dt; if (inp.hi) c.hi = true; p.x = q.x + c.dx; p.z = q.z + c.dz; p.y = q.y; const dur = q.auto ? 0.15 : T.contact; if (c.t < dur) return;
+    v.y = q.auto || (c.hi ? T.hi : T.lo); v.x = v.x * 0.8 + c.dx / q.r * T.kick; v.z = v.z * 0.8 + c.dz / q.r * T.kick; if (q.auto) { v.x *= 0.5; v.z *= 0.5; }
+    this.state = 'air'; this.st = 0; this.c = null; p.y += 0.02; q.vd -= 1.5; this.emit('jump', { q, hi: c.hi, auto: q.auto, v: v.y }); if (q.kind === 'dry') { q.broken = true; this.emit('crack', { q }); }
   }
-
-  contactStep(dt, inp) {
-    const T = TUNE, c = this.c, { lean, p } = this, hit = c.plat, def = hit.def, k = 1 - Math.exp(-T.leanGround * dt);
-    lean.x += (inp.x * T.lean - lean.x) * k; lean.y += (inp.z * T.lean - lean.y) * k;
-    c.t += dt; const tc = 0.085 * c.soft, tr = 0.05 + 0.02 * c.soft;
-    if (def.slip >= 0.5) { // greasy food keeps you moving while you stand on it
-      c.local.add(_l.set(c.vx, 0, c.vz).applyQuaternion(hit.inv).multiplyScalar(dt * 0.42)); const f = Math.exp(-3.2 * dt); c.vx *= f; c.vz *= f;
-    }
-    if (def.auto) {
-      const a = def.auto, u = clamp(c.t / a.delay, 0, 1);
-      if (hit.kind === 'toaster') hit.off = -0.5 * Math.min(1, u * 2.2);
-      c.comp = 0.35 * Math.min(1, u * 2); c.sink = def.dent * Math.min(1, c.t / 0.08); c.charge = u;
-      if (c.t >= a.delay) { hit.pos.y -= hit.off; hit.off = hit.off0 = 0; return this.launch(a.v, true); }
-    } else if (c.rel < 0) {
-      const u = Math.sin(clamp(c.t / tc, 0, 1) * Math.PI / 2), hard = clamp(c.impact / 14, 0.35, 1);
-      if (inp.charge) { c.charge = Math.min(1, c.charge + dt / T.chargeTime); }
-      c.sink = def.dent * u * (0.55 * hard + 0.45 * c.charge); c.comp = u * (0.14 * hard + 0.34 * c.charge);
-      if ((c.t >= tc && !inp.charge) || c.t > T.holdMax) { c.rel = 0; c.s0 = c.sink; c.c0 = c.comp; }
-    } else {
-      c.rel += dt; const u = 1 - clamp(c.rel / tr, 0, 1); c.sink = c.s0 * u; c.comp = c.c0 * u;
-      if (c.rel >= tr) return this.launch();
-    }
-    p.copy(c.local).applyQuaternion(hit.quat).add(hit.pos);
-    // slid off the edge?
-    if (def.slip >= 0.5) { const d = this.sd(p.x, p.y, p.z); if (d > 0.12) { this.state = 'air'; this.c = null; this.v.set(c.vx, 0, c.vz); } else { this.normal(p.x, p.y, p.z, this.n); if (d < -0.02) { p.addScaledVector(this.n, -d); c.local.copy(p).sub(hit.pos).applyQuaternion(hit.inv); } } }
-  }
-
-  // what a launch right now would look like
-  launchVel(out, fixed) {
-    const T = TUNE, c = this.c, def = c.plat.def, n = this.n;
-    const vy = fixed || Math.min((T.v0 + (T.v1 - T.v0) * c.charge ** 0.9 + clamp((c.impact - 9) * 0.22, 0, 2.2) * (1 - c.charge)) * c.bounce, 19);
-    const lv = Math.min(vy / Math.max(1, c.bounce), 14.5); // the big launchers must not also throw you across the map
-    out.set(this.lean.x * lv * T.reach + n.x * lv * def.kick + c.vx * def.slip, vy, this.lean.y * lv * T.reach + n.z * lv * def.kick + c.vz * def.slip);
-    if (fixed) { // launchers throw you at the next thing to eat
-      const t = this.level.plats[c.plat.i + 1]; if (t) { const dy = t.topY - this.p.y, T2 = (vy + Math.sqrt(Math.max(0, vy * vy - 2 * T.g * dy))) / T.g; out.x = (t.pos.x - this.p.x) / T2 * 0.92 + this.lean.x * 0.6; out.z = (t.pos.z - this.p.z) / T2 * 0.92 + this.lean.y * 0.6; }
-    }
-    out.x += c.plat.vel.x * 0.8; out.z += c.plat.vel.z * 0.8; return out;
-  }
-  launch(fixed, auto) {
-    const c = this.c; this.launchVel(this.v, fixed); this.p.copy(c.local).applyQuaternion(c.plat.quat).add(c.plat.pos).addScaledVector(this.n, 0.03);
-    if (!this.running && c.plat.i >= 0) this.running = true;
-    this.sk = auto ? 0.2 : 1; this.lv0 = auto ? { x: this.v.x, z: this.v.z } : null; this.state = 'air'; this.st = 0; this.emit('launch', { plat: c.plat, power: this.v.y, charge: c.charge, local: c.local, auto: !!auto, sink: c.s0 || c.sink }); this.c = null;
-  }
-
-  tumbleStep(dt) {
-    const { p, v } = this; v.y = Math.max(v.y - TUNE.g * dt, -38); p.addScaledVector(v, dt);
-    const R = 0.55, cy = 1.1, d = this.sd(p.x, p.y + cy, p.z) - R;
-    if (d < 0) {
-      const hit = this.hit;
-      if (hit.floor) { p.y = 0; v.set(0, 0, 0); this.state = 'splat'; this.st = 0; this.falls++; this.emit('splat', { from: this.from }); return; }
-      const n = this.normal(p.x, p.y + cy, p.z, _n); p.addScaledVector(n, -d); const vn = v.dot(n);
-      if (vn < 0) {
-        const pw = -vn; v.addScaledVector(n, -1.38 * vn); v.y = Math.min(v.y, 7);
-        const r = H2(p.x, p.z) || 1; v.x += (p.x / r) * 3.5; v.z += (p.z / r) * 3.5; // never catches you, always spits you out
-        this.emit('thud', { plat: hit, power: pw, at: p.clone(), local: p.clone().sub(hit.pos).applyQuaternion(hit.inv), n: n.clone() });
-      }
-    }
-    if (p.y < -40) { this.state = 'splat'; this.st = 0; this.falls++; this.emit('splat', { from: this.from, void: true }); }
-  }
-
-  // the arc you would fly if you let go now
-  preview(inp, pts, land) {
-    const c = this.c; if (!c || c.plat.def.auto && c.t < 0.05) return null; const v = _a, p = _q, dt = 1 / 60; this.launchVel(v, c.plat.def.auto?.v); p.copy(this.p).addScaledVector(this.n, 0.05); let k = 0;
-    for (let i = 1; i < 130; i++) { steer(v, inp, dt, c.plat.def.auto ? 0.2 : 1); v.y -= TUNE.g * dt; p.addScaledVector(v, dt); if (i % 5 === 0 && k < pts.length) pts[k++].copy(p); if (v.y < 0 && this.sd(p.x, p.y, p.z) < 0) { const h = this.hit; if (h.i >= 0 && this.normal(p.x, p.y, p.z, this._pn ||= V()).y < 0.5) { // clips the side: the ledge help still counts
-        const lx = h.pos.x - p.x, lz = h.pos.z - p.z, L = H2(lx, lz) || 1, x = p.x + lx / L * 0.22, z = p.z + lz / L * 0.22; if (this.sd(x, p.y + TUNE.ledge, z) >= 0) p.set(x, p.y + TUNE.ledge, z); for (let j = 0; j < 14; j++) { const d = this.sd(p.x, p.y, p.z); if (d < 0.005) break; p.y -= d; } }
-      for (let j = 0; j < 8; j++) { const d = this.sd(p.x, p.y, p.z); if (d > -0.005) break; p.y -= d; } land.copy(p); this.normal(p.x, p.y, p.z, this._pn ||= V()); return { plat: h, n: this._pn, count: k }; } }
-    return { plat: null, count: k };
-  }
-
-  // where will the tip touch down if the player keeps doing what they are doing
+  // where the stick meets the height of the pole it is heading for, if the keys stay as they are
   predict(inp, out) {
-    if (this.state !== 'air') return null;
-    const T = TUNE, p = _q.copy(this.p), v = _a.copy(this.v), dt = 1 / 50;
-    for (let i = 0; i < 110; i++) {
-      steer(v, inp, dt, this.sk, this.lv0); v.y -= T.g * dt; p.addScaledVector(v, dt);
-      if (v.y < 0 && this.sd(p.x, p.y, p.z) < 0) { const h = this.hit; for (let j = 0; j < 8; j++) { const d = this.sd(p.x, p.y, p.z); if (d > -0.005) break; p.y -= d; } out.copy(p); this.normal(p.x, p.y, p.z, this._pn ||= V()); return { plat: h, n: this._pn }; }
-    }
-    return null;
+    const T = TUNE, F = this.L.plats, q0 = F[Math.min(F.length - 1, this.foot + 1)]; if (this.state !== 'air' || this.d) return null; let { x, y, z } = this.p, vx = this.v.x, vy = this.v.y, vz = this.v.z, h = 1 / 60;
+    for (let i = 0; i < 120; i++) { const tx = inp.x * T.run, tz = inp.z * T.run, dx = tx - vx, dz = tz - vz, L = Math.hypot(dx, dz), a = (Math.hypot(inp.x, inp.z) > 0.08 ? T.acc : T.brake) * h; if (L <= a) { vx = tx; vz = tz; } else { vx += dx / L * a; vz += dz / L * a; } vy -= T.g * h; const oy = y; x += vx * h; y += vy * h; z += vz * h; if (vy < 0) for (let j = Math.max(0, this.foot - 2); j < Math.min(F.length, this.foot + 4); j++) { const q = F[j]; if (!q.broken && q.kind !== 'bell' && oy >= q.y && y <= q.y && Math.hypot(x - q.x, z - q.z) < q.r + T.forg) { out.x = x; out.y = q.y; out.z = z; return q; } } if (y < Math.min(q0.y, F[this.foot].y) - 0.6) break; }
+    out.x = x; out.y = q0.y; out.z = z; return null;
   }
 }
-// In the air the keys set a speed, they do not add thrust: hold W all the way and you cover the same distance every time.
-function steer(v, inp, dt, k, base) { // k < 1 after a toaster/soda/corgi launch: those aim for you
-  const T = TUNE, push = H2(inp.x, inp.z) > 0.08; let dx, dz, a;
-  if (k < 1) { if (!push) return; dx = inp.x * T.air * k * dt; dz = inp.z * T.air * k * dt; v.x += dx; v.z += dz;
-    if (base) { const ex = v.x - base.x, ez = v.z - base.z, e = H2(ex, ez); if (e > 0.8) { v.x = base.x + ex / e * 0.8; v.z = base.z + ez / e * 0.8; } } return; } // holding W must not carry you past it
-  dx = inp.x * T.run - v.x; dz = inp.z * T.run - v.z; a = (push ? T.air : T.brake) * dt; const L = H2(dx, dz); if (L <= a) { v.x += dx; v.z += dz; } else { v.x += dx / L * a; v.z += dz / L * a; }
-}
-const H2 = (a, b) => Math.sqrt(a * a + b * b);

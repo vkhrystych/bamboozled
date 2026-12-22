@@ -6,7 +6,7 @@ const ramp = (() => { const n = 256, d = new Uint8Array(n); const ss = (a, b, x)
   for (let i = 0; i < n; i++) { const x = i / (n - 1); d[i] = 255 * (0.12 + 0.36 * ss(0.44, 0.475, x) + 0.52 * ss(0.62, 0.66, x)); }
   const t = new THREE.DataTexture(d, n, 1, THREE.RedFormat); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; })();
 
-export const INK = new THREE.Color(0x2b1220);
+export const INK = new THREE.Color(0x14101c);
 export const shared = { uTime: { value: 0 }, uRim: { value: new THREE.Color(0xfff0d8) }, uInk: { value: INK } };
 
 export function softUniforms(bot = -1, top = 1, r = 0.75) {
@@ -73,10 +73,14 @@ export function inkMat(soft = null, piv = false, width = 1, color = null) {
     side: THREE.BackSide, defines: piv ? { PIV: 1 } : {},
     uniforms: { ...(soft || {}), uInk: color ? { value: new THREE.Color(color) } : shared.uInk, uW: { value: width }, fogColor: fogU.color, fogDensity: fogU.density },
     vertexShader: (soft ? DFM : '') + /* glsl */`uniform float uW; varying float vD;
-    void main(){ ${BEGIN(!!soft)} vec4 mv=modelViewMatrix*vec4(transformed,1.); vec3 n=normalize(normalMatrix*normal); vD=-mv.z;
+    void main(){ ${BEGIN(!!soft)} vec4 mv=vec4(transformed,1.); vec3 n=normal;
+      #ifdef USE_INSTANCING
+      mv=instanceMatrix*mv; n=mat3(instanceMatrix)*n;
+      #endif
+      mv=modelViewMatrix*mv; n=normalize(normalMatrix*n); vD=-mv.z;
       mv.xyz+=n*uW*clamp(vD*.0030,.010,.075); gl_Position=projectionMatrix*mv; }`,
     fragmentShader: /* glsl */`uniform vec3 uInk,fogColor; uniform float fogDensity; varying float vD;
-    void main(){ float f=1.-exp(-fogDensity*fogDensity*vD*vD); gl_FragColor=vec4(mix(uInk,fogColor,clamp(f+smoothstep(60.,190.,vD)*.5,0.,1.)),1.);
+    void main(){ float f=1.-exp(-fogDensity*fogDensity*vD*vD); gl_FragColor=vec4(mix(uInk,fogColor,clamp(f+smoothstep(40.,120.,vD)*.5,0.,1.)),1.);
       #include <colorspace_fragment>
     }`,
   });
