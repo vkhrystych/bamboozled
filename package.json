@@ -1,0 +1,22 @@
+{
+  "name": "health-hazard",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5246 --strictPort --host",
+    "build": "vite build",
+    "stable": "vite preview --port 5247 --strictPort --host",
+    "test": "node test/run.mjs",
+    "shot": "node tools/shot.mjs"
+  },
+  "dependencies": {
+    "@fontsource/lilita-one": "^5.3.1",
+    "@fontsource/special-elite": "^5.3.1",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1",
+    "vite": "^8.4.5"
+  }
+}
