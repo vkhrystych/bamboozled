@@ -1,15 +1,51 @@
 # Bamboozled
 
-A samurai on a pogo stick, 107 bamboo poles over a field of stakes, one temple bell. One mistake and it is a haiku. three.js, everything procedural.
+One samurai. One pogo stick. 108 steps to the temple bell.
 
-- `npm run dev` on 5246, `npm run build && npx vite preview --port 5247`
-- `npm test`: the course, every single jump, three human-like bots (`fast` skips the bots, `jumps` ranks the hardest jumps)
-- `node tools/live.mjs [port]`: real keys, real time, all screens. `tools/tour.mjs`, `act.mjs`, `hero.mjs`, `shot.mjs`: pictures into `shots/`
+**[Play it in the browser](https://vkhrystych.dev/ideas/bamboozled/)** (keyboard and mouse)
 
-Controls: mouse turns the camera (right stick on a gamepad), WASD steer, hold Space on landing for a big hop, click / Shift / J blade dash, R restart, Esc pause, M mute, gamepad works.
+![Bamboozled](docs/title.jpg)
 
-`?from=66` starts at a pole for practice or filming (not recorded), `?bot=1` plays perfectly, `?bot=player` plays like a person.
+A very hard browser game. He never stops hopping: you steer him over 107 bamboo poles above a field of sharp stakes. Miss one and you start from the very beginning, with a haiku for comfort. There is a timer and a leaderboard, stored in your browser.
 
-- `src/core`: physics, course, bots, no rendering. The course is the table `P` in `level.js`.
-- `src/gfx`: samurai, poles, grove, sky, effects. `src/board.js`: the leaderboard, on this computer only for now.
-- The first version of the game (food, a health inspector) is git tag `food`.
+A bot that plays far better than most people rings the bell about 13 times out of 300.
+
+![The death screen](docs/death.jpg)
+
+## Run
+
+```bash
+npm install
+npm run dev
+```
+
+Then open http://localhost:5246.
+
+## Controls
+
+| | |
+|---|---|
+| Mouse | turn the camera |
+| WASD | steer |
+| Space, held on landing | big hop |
+| Click, Shift or J | blade dash, cuts bamboo |
+| R / Esc / M | restart / pause / mute |
+
+A gamepad should work too: left stick steers, right stick turns the camera.
+
+## Built with
+
+Three.js and Vite, plain JavaScript. Every model, texture and sound is generated in code; the only asset files are two fonts.
+
+- `src/core`: physics, course and bots, no rendering. The whole course is the table `P` in `level.js`.
+- `src/gfx`: samurai, poles, grove, sky, effects.
+- `src/board.js`: the leaderboard. Swap `submit()` and `top()` to put it online.
+- `npm test`: checks the course, makes every single jump, then lets three human-like bots play 300 runs each.
+- `?from=66` starts at a pole, `?bot=1` plays perfectly, `?bot=player` plays like a person. None of these are recorded.
+- `node tools/live.mjs [port]` plays through all screens with real keys; the other scripts in `tools/` take pictures.
+
+The game started out as a health inspector hopping over giant food. That version is the git tag `food`.
+
+## License
+
+[MIT](LICENSE). Take the code, take the idea, change it, sell it, make money on it. Do whatever you want.
