@@ -2,7 +2,7 @@
 
 One samurai. One pogo stick. 108 steps to the temple bell.
 
-**[Play it in the browser](https://vkhrystych.dev/ideas/bamboozled/)** (keyboard and mouse)
+**[Play it in the browser](https://vkhrystych.dev/ideas/bamboozled/)** on a computer or a phone
 
 ![Bamboozled](docs/title.jpg)
 
@@ -31,14 +31,17 @@ Then open http://localhost:5246.
 | Click, Shift or J | blade dash, cuts bamboo |
 | R / Esc / M | restart / pause / mute |
 
+On a phone: a stick under the left thumb, 跳 (big hop) and 斬 (dash) under the right one, a drag on the right half turns the camera. Upright or sideways.
+
 A gamepad should work too: left stick steers, right stick turns the camera.
 
 ## Built with
 
-Three.js and Vite, plain JavaScript. Every model, texture and sound is generated in code; the only asset files are two fonts.
+Three.js and Vite, plain JavaScript. Every model, texture and sound is generated in code; the only asset files are two fonts and the two how-to loops, which are shot from the game itself (`tools/howto.mjs`).
 
 - `src/core`: physics, course and bots, no rendering. The whole course is the table `P` in `level.js`.
 - `src/gfx`: samurai, poles, grove, sky, effects.
+- `src/touch.js`: the thumb controls. `node tools/touch.mjs` checks them with real touches, `tools/safari.mjs` in WebKit.
 - `src/board.js`: the leaderboard. Swap `submit()` and `top()` to put it online.
 - `npm test`: checks the course, makes every single jump, then lets three human-like bots play 300 runs each.
 - `?from=66` starts at a pole, `?bot=1` plays perfectly, `?bot=player` plays like a person. None of these are recorded.

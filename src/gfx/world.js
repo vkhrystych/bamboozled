@@ -13,7 +13,7 @@ const c1 = new THREE.Color(), c2 = new THREE.Color(), M = new THREE.Matrix4(), Q
 export class World {
   constructor(scene, level) {
     this.scene = scene; this.level = level; this.bg = new THREE.Scene(); this.chunks = [];
-    this.sun = new THREE.DirectionalLight(0xffffff, 3); this.sun.castShadow = true; const s = this.sun.shadow; s.mapSize.set(2048, 2048); s.camera.near = 1; s.camera.far = 90; s.bias = -0.0008; s.normalBias = 0.05; s.radius = 2.5; Object.assign(s.camera, { left: -17, right: 17, top: 17, bottom: -17 }); s.camera.updateProjectionMatrix();
+    this.sun = new THREE.DirectionalLight(0xffffff, 3); this.sun.castShadow = true; const s = this.sun.shadow; { const m = document.documentElement.classList.contains('touch') ? 1024 : 2048; s.mapSize.set(m, m); }; s.camera.near = 1; s.camera.far = 90; s.bias = -0.0008; s.normalBias = 0.05; s.radius = 2.5; Object.assign(s.camera, { left: -17, right: 17, top: 17, bottom: -17 }); s.camera.updateProjectionMatrix();
     this.hemi = new THREE.HemisphereLight(0xffffff, 0xffffff, 1.5); scene.add(this.sun, this.sun.target, this.hemi); scene.fog = new THREE.FogExp2(0xffffff, 0.013); const C = () => ({ value: new THREE.Color() });
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(400, 48, 32), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false, uniforms: { a: C(), b: C(), c: C(), sun: C(), hill: C(), t: { value: 0 }, night: { value: 0 }, death: { value: 0 }, sd: { value: new THREE.Vector3(0, 0.115, -1).normalize() }, dd: { value: new THREE.Vector3(0, 0, -1) }, dr: { value: 0.3 } },
       vertexShader: 'varying vec3 d; void main(){ d=normalize(position); vec4 p=projectionMatrix*modelViewMatrix*vec4(position,1.); gl_Position=p.xyww; }',
