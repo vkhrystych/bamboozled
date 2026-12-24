@@ -14,11 +14,11 @@ export class Sim {
   reset() {
     const { plats, lans, gates } = this.L; for (const p of plats) { p.ox = p.oz = p.vx = p.vz = p.dip = p.vd = 0; p.broken = false; p.hits = 0; } for (const l of lans) l.cut = false; for (const g of gates) g.cut = false;
     this.time = 0; this.climb = 0; this.foot = this.from; this.max = this.from; const f = plats[this.from]; for (const p of plats) movePlat(p, 0, 0);
-    const [sx, , sz] = platAt(f, 0.41); Object.assign(this.p, { x: sx, y: f.y + 2.2, z: sz }); Object.assign(this.v, V()); this.state = 'air'; this.st = 0; this.c = null; this.dashes = 1; this.d = null; this.clean = 0; this.ran = false; this.split = 0; this.emit('spawn');
+    const [sx, , sz] = platAt(f, 0.41); Object.assign(this.p, { x: sx, y: f.y + 2.2, z: sz }); Object.assign(this.v, V()); this.state = 'air'; this.st = 0; this.c = null; this.dashes = 1; this.d = null; this.clean = 0; this.cutGrace = 0; this.ran = false; this.split = 0; this.emit('spawn');
   }
   step(dt, inp) {
     const T = TUNE, p = this.p, v = this.v; this.time += dt; this.st += dt; if (this.ran && this.state !== 'dead' && this.state !== 'win') { this.climb += dt; this.total += dt; }
-    for (const q of this.L.plats) if (Math.abs(q.i - this.foot) < 12) movePlat(q, this.time, dt);
+    const A = this.L.plats; for (let i = Math.max(0, this.foot - 11), e = Math.min(A.length - 1, this.foot + 11); i <= e; i++) movePlat(A[i], this.time, dt);
     if (this.state === 'dead' || this.state === 'win') return;
     if (this.state === 'contact') return this.contact(dt, inp);
     if (inp.x || inp.z) this.ran = true;
@@ -45,7 +45,7 @@ export class Sim {
       if (this.d || this.cutGrace > this.time) { g.cut = true; this.emit('gate', { g, y: p.y + 1.1 }); } else { const vn = (v.x * g.nx + v.z * g.nz) * -side; if (vn > 0) { v.x += g.nx * side * vn * 1.7; v.z += g.nz * side * vn * 1.7; this.emit('bonk', { power: vn, gate: g }); } const k = 0.33 - s * side; p.x += g.nx * side * k; p.z += g.nz * side * k; } }
   }
   poles(oy) {
-    const T = TUNE, p = this.p, v = this.v; for (const q of this.L.plats) { if (q.broken || q.kind === 'bell' || Math.abs(q.i - this.foot) > 6) continue; const dx = p.x - q.x, dz = p.z - q.z, d = Math.hypot(dx, dz); if (d > q.r + 0.6) continue;
+    const T = TUNE, p = this.p, v = this.v; const A = this.L.plats; for (let i = Math.max(0, this.foot - 6), e = Math.min(A.length - 1, this.foot + 6); i <= e; i++) { const q = A[i]; if (q.broken || q.kind === 'bell') continue; const dx = p.x - q.x, dz = p.z - q.z, d = Math.hypot(dx, dz); if (d > q.r + 0.6) continue;
       if (v.y <= 0.01 && oy >= q.y - T.ledge && p.y <= q.y && d < q.r + T.forg) { this.land(q, dx, dz, d); return true; }
       if (p.y < q.y - T.ledge && d < q.r + 0.1) { const nx = dx / (d || 1), nz = dz / (d || 1), vn = v.x * nx + v.z * nz; p.x = q.x + nx * (q.r + 0.1); p.z = q.z + nz * (q.r + 0.1); if (vn < 0) { v.x -= nx * vn * 1.4; v.z -= nz * vn * 1.4; if (vn < -1.5) { q.vx -= nx * -vn * -0.4; this.emit('bonk', { power: -vn, q }); } } } }
     return false;

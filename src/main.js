@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'; import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'; import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'; import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import '@fontsource/potta-one/400.css'; import '@fontsource/yuji-boku/400.css'; import './style.css';
 import { buildLevel } from './core/level.js'; import { Sim } from './core/sim.js'; import { Bot, HANDS } from './core/bot.js';
-import { World } from './gfx/world.js'; import { PoleView, GateView, LanternView, ZONE_BAM } from './gfx/poles.js'; import { Samurai } from './gfx/samurai.js'; import { FX } from './gfx/fx.js'; import { shared, uFocus } from './gfx/toon.js'; import { UI } from './ui.js'; import { Sound } from './audio.js'; import { board } from './board.js'; import { Touch, isTouch } from './touch.js';
+import { World } from './gfx/world.js'; import { PoleView, GateView, LanternView, ZONE_BAM } from './gfx/poles.js'; import { Samurai } from './gfx/samurai.js'; import { FX } from './gfx/fx.js'; import { shared, uFocus } from './gfx/toon.js'; import { UI } from './ui.js'; import { Sound } from './audio.js'; import { board } from './board.js'; import { online } from './online.js'; import { Recorder, round, DT } from './core/replay.js'; import { Touch, isTouch } from './touch.js';
 
 const q = new URLSearchParams(location.search), clamp = THREE.MathUtils.clamp, damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt)), ang = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 await Promise.all([document.fonts.load('40px "Potta One"', 'BAMBOO108'), document.fonts.load('40px "Yuji Boku"', '死斬跳竹馬林風枯赤日終雪One')]);
@@ -38,16 +38,19 @@ document.addEventListener('pointerlockchange', () => { if (!locked() && mode ===
 let lookT = 0; const pad = new Touch(canvas, ui, { playing: () => mode === 'play', dead: () => sim.state === 'dead', dash: () => { if (mode === 'play') wantDash(); }, hop: () => { hiB = 0.1; }, look: (x, y) => { free = true; lookT = 1.4; look(x * sens, y * sens); }, retry: () => { if (deadT > 0.5) retry(); }, pause: () => { if (sim.state !== 'dead') pause(); } });
 document.addEventListener('visibilitychange', () => { if (document.hidden && !bot && !q.has('manual') && sim.state !== 'dead') pause(); });
 const lead = () => { const F = level.plats, i = sim.foot, a = F[i], n = F[Math.min(F.length - 1, i + 1)], m = F[Math.min(F.length - 1, i + 2)]; return Math.atan2(n.bx * 0.7 + m.bx * 0.3 - a.bx, -(n.bz * 0.7 + m.bz * 0.3 - a.bz)); }; // heading: 0 looks down -z
-let runs = 0, sp = [], freeze = 0, slow = 1, winT = 0, deadT = 0, titleT = 0, shake = 0, fovK = 0, zoneNow = 0, lastGate = false, padWas = false, recN = 0;
-function begin() { mode = 'play'; pad.drop(); ui.cls('play'); ui.death(null); sim.reset(); snap(); sp = []; lastGate = false; zoneNow = level.plats[sim.from].zone; recN = board.mine()?.n || 0; sound.level(0.42, 0.15); }
+let runs = 0, sp = [], freeze = 0, slow = 1, winT = 0, deadT = 0, titleT = 0, shake = 0, fovK = 0, zoneNow = 0, lastGate = false, padWas = false, recN = 0; const tape = new Recorder();
+function begin() { mode = 'play'; pad.drop(); ui.cls('play'); ui.death(null); sim.reset(); tape.reset(); snap(); sp = []; lastGate = false; zoneNow = level.plats[sim.from].zone; recN = board.mine()?.n || 0; sound.level(0.42, 0.15); }
 let howT = 0; function how() { mode = 'how'; howT = performance.now(); document.activeElement?.blur?.(); ui.cls('how'); ui.how(true); }
 function learned() { if (performance.now() - howT < 450) return; localStorage.bzSeen = '1'; ui.how(false); start(); }
 function start() { if (!localStorage.bzSeen && !practice && !q.has('manual')) return how(); document.activeElement?.blur?.(); lock(); sound.start(); sim.deaths = 0; begin(); if (!sim.from) ui.zone(0); post.uniforms.uWipe.value = 1; }
 function retry() { if (deadT < 0.32) return; undie(); begin(); post.uniforms.uWipe.value = 1; }
 function restart() { if (sim.ran && sim.max > sim.from) save(); undie(); begin(); post.uniforms.uWipe.value = 1; }
 function again() { lock(); begin(); sim.deaths = 0; post.uniforms.uWipe.value = 1; }
-function pause() { if (mode !== 'play') return; mode = 'pause'; pausedAt = performance.now(); unlock(); ui.rows(); ui.cls('pause'); ui.pause(true); sound.level(0.08); } function resume() { sound.c?.resume(); lock(); mode = 'play'; ui.cls('play'); ui.pause(false); sound.level(0.42); }
-function save() { if (practice) return { rec: false }; const r = board.submit({ n: sim.max, t: sim.split, sp }); ui.rows(); return r; }
+function pause() { if (mode !== 'play') return; mode = 'pause'; pausedAt = performance.now(); unlock(); ui.rows(); ui.cls('pause'); ui.pause(true); sound.level(0.08); } function resume() { sound.c?.resume(); lock(); mode = 'play'; ui.cls(sim.state === 'dead' ? 'play dead' : 'play'); ui.pause(false); sound.level(0.42); }
+function save() { if (practice) return { rec: false }; const r = board.submit({ n: sim.max, t: sim.split, sp }); share(); ui.rows(); return r; }
+function share() { // the world board: at once when signed in, otherwise the best run waits for a sign-up
+  const r = { n: sim.max, t: sim.split }; ui.world(''); if (!(r.n > 0) || !online.keep({ ...r, tries: board.mine()?.tries || 1, run: tape.text() })) return; const id = tape.id = {}; if (!online.on) return;
+  if (!online.me) { const p = online.place(r); if (p && online.mail) ui.world(`That is place ${p} in the world. Sign up in the pause menu.`); return; } online.send().then((b) => { if (b?.rec && tape.id === id && b.me) ui.world(`Place ${b.me.place} in the world`); }); }
 function undie() { if (scene.overrideMaterial) { scene.overrideMaterial = null; world.death(false); } deadT = 0; }
 ui.on({ start, learned, resume, again, sens: (v) => { sens = v; localStorage.bzSens = v; }, mute: () => sound.toggle() }); ui.cls('title');
 function readInput(dt) {
@@ -96,14 +99,14 @@ function cam(dt, p) {
 }
 
 // ---------------------------------------------------------------- loop
-const DT = 1 / 120, pp = { ...sim.p }, tip = new THREE.Vector3(), vel = new THREE.Vector3(), lean = { x: 0, z: 0 }; let acc = 0, last = performance.now(), T = 0;
-const HH = (window.HH = { sim, level, views, hero, camera, scene, renderer, ui, step, start, world, fx, bot, sound, board, inp, focus, get mode() { return mode; }, get yaw() { return yaw; }, get pitch() { return pitch; }, look(a, b) { free = true; look(a, b); }, pad, fps: 0, die: () => { sim.p.y = 0; } });
+const pp = { ...sim.p }, tip = new THREE.Vector3(), vel = new THREE.Vector3(), lean = { x: 0, z: 0 }; let acc = 0, last = performance.now(), T = 0;
+const HH = (window.HH = { sim, level, views, hero, camera, scene, renderer, ui, step, start, online, tape, world, fx, bot, sound, board, inp, focus, get mode() { return mode; }, get yaw() { return yaw; }, get pitch() { return pitch; }, look(a, b) { free = true; look(a, b); }, pad, fps: 0, die: () => { sim.p.y = 0; } });
 const near = (o) => { if (HH.freeze || o.to > sim.foot) return false; const x = o.x - camera.position.x, z = o.z - camera.position.z; return Math.abs(x * Math.sin(yaw) - z * Math.cos(yaw)) < 4.6 && x * x + z * z < 90; }; // props between the lens and the hero
 const platUnder = (p) => { for (let i = Math.max(0, sim.foot - 1); i < Math.min(level.count, sim.foot + 3); i++) { const q = level.plats[i]; if (!q.broken && q.kind !== 'panda' && q.kind !== 'bell' && p.y > q.y - 0.1 && Math.hypot(p.x - q.x, p.z - q.z) < q.r) return q; } return null; };
 function step(dt) {
   uFocus.value.set(focus.x, focus.y + 0.4, focus.z);
-  const real = dt; T += dt; shared.uTime.value = T; if (mode === 'pause') dt = 0; if (freeze > 0) { freeze -= dt; dt = 0; } slow = damp(slow, 1, 3.2, dt); const gdt = dt * (sim.state === 'fall' ? slow : 1); dashB -= dt; hiB -= dt; readInput(real);
-  if (dt > 0) { acc = Math.min(acc + gdt, 0.1); while (acc >= DT) { acc -= DT; Object.assign(pp, sim.p); if (bot && mode === 'play') Object.assign(inp, bot.update(DT)); sim.step(DT, inp); if (inp.dash && sim.d) inp.dash = false; if (sim.events.length) { const E = sim.events.splice(0); for (const e of E) on(e); } if (Math.hypot(pp.x - sim.p.x, pp.y - sim.p.y, pp.z - sim.p.z) > 2) Object.assign(pp, sim.p); } }
+  const real = dt; T += dt; shared.uTime.value = T; if (mode === 'pause') dt = 0; if (freeze > 0) { freeze -= dt; dt = 0; } slow = damp(slow, 1, 3.2, dt); const gdt = dt * (sim.state === 'fall' ? slow : 1); dashB -= dt; hiB -= dt; readInput(real); if (mode === 'play') round(inp);
+  if (dt > 0) { acc = Math.min(acc + gdt, 0.1); while (acc >= DT) { acc -= DT; Object.assign(pp, sim.p); if (bot && mode === 'play') Object.assign(inp, bot.update(DT)); if (mode === 'play' && !practice && sim.state !== 'dead') tape.push(inp); sim.step(DT, inp); if (inp.dash && sim.d) inp.dash = false; if (sim.events.length) { const E = sim.events.splice(0); for (const e of E) on(e); } if (Math.hypot(pp.x - sim.p.x, pp.y - sim.p.y, pp.z - sim.p.z) > 2) Object.assign(pp, sim.p); } }
   const a = acc / DT; tip.set(pp.x + (sim.p.x - pp.x) * a, pp.y + (sim.p.y - pp.y) * a, pp.z + (sim.p.z - pp.z) * a); vel.set(sim.v.x, sim.v.y, sim.v.z); const c = sim.c, comp = c ? 0.3 * Math.sin(Math.min(1, c.t / (c.q.auto ? 0.15 : 0.1)) * Math.PI) ** 0.7 : 0; if (c) tip.y = views[c.q.i].g.position.y - (c.q.kind === 'bam' || c.q.kind === 'dry' ? 0.05 : c.q.kind === 'panda' ? Math.max(0, views[c.q.i].sq || 0) * 1.5 : 0);
   if (dt > 0) { lean.x = damp(lean.x, clamp(sim.v.x * 0.035 + inp.x * 0.12, -0.42, 0.42), 12, dt); lean.z = damp(lean.z, clamp(sim.v.z * 0.035 + inp.z * 0.12, -0.42, 0.42), 12, dt); }
   if (sim.d) face0 = Math.atan2(sim.d.x, sim.d.z); else if (Math.hypot(inp.x, inp.z) > 0.2) { const m = ang(Math.atan2(inp.x, inp.z) - face0); if (Math.abs(m) < 2.4) face0 += m * (1 - Math.exp(-dt * 9)); } // he looks where he goes, not where the camera looks; braking does not spin him
@@ -118,4 +121,4 @@ function step(dt) {
 }
 function loop(now) { const dt = Math.min(0.05, (now - last) / 1000); last = now; HH.fps = HH.fps * 0.95 + (1 / Math.max(dt, 1e-3)) * 0.05; if (!q.has('manual')) { step(dt); adapt(dt); } requestAnimationFrame(loop); }
 let slowT = 0, pr = renderer.getPixelRatio(); function adapt(dt) { slowT = dt > 1 / 42 ? slowT + dt : Math.max(0, slowT - dt * 0.5); if (slowT > 1.5 && pr > 0.75) { slowT = 0; pr = Math.max(0.75, pr * 0.8); renderer.setPixelRatio(pr); resize(); } } // weak GPU: fewer pixels, same speed
-yaw = lead(); snap(); requestAnimationFrame(loop); HH.ready = true;
+yaw = lead(); snap(); requestAnimationFrame(loop); HH.ready = true; online.load();
